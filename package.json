@@ -1,0 +1,15 @@
+{
+  "name": "yui-plugins",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Monorepo de plugins oficiais da Yui.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "check": "node scripts/check-plugins.js",
+    "test": "node --test",
+    "validate": "npm run check && npm test"
+  }
+}
