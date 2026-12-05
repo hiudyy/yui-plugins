@@ -32,7 +32,7 @@ export default {
     ctx.commands.register({
       name: 'ping',
       description: 'Mostra o tempo online, a memória e o tempo de resposta.',
-      tutorial: 'Envie !ping e receba de volta o tempo online do bot, o uso de memória e quanto tempo a resposta demorou.',
+      tutorial: 'Envie {prefix}ping e receba de volta o tempo online do bot, o uso de memória e quanto tempo a resposta demorou.',
       menu: 'utilidades',
       scope: 'both',
       cooldownMs: ctx.config.get('cooldownMs') ?? 0,

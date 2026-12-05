@@ -7,9 +7,9 @@ const COMMANDS = Object.freeze([
     mode: 'stretch',
     description: 'Transforma foto ou vídeo em figurinha 512×512.',
     tutorial:
-      'Envie ou responda a uma foto/vídeo com !s. A mídia é esticada para preencher o quadrado 512×512, mostrando todo o conteúdo.',
-    usage: '!s (responda ou envie uma foto/vídeo)',
-    examples: Object.freeze(['!s']),
+      'Envie ou responda a uma foto/vídeo com {prefix}s. A mídia é esticada para preencher o quadrado 512×512, mostrando todo o conteúdo.',
+    usage: '{prefix}s (responda ou envie uma foto/vídeo)',
+    examples: Object.freeze(['{prefix}s']),
   }),
   Object.freeze({
     name: 'sticker2',
@@ -17,9 +17,9 @@ const COMMANDS = Object.freeze([
     mode: 'contain',
     description: 'Transforma foto ou vídeo em figurinha 512×512 sem cortar.',
     tutorial:
-      'Envie ou responda a uma foto/vídeo com !s2. A proporção original é mantida e o espaço vazio do quadrado fica transparente.',
-    usage: '!s2 (responda ou envie uma foto/vídeo)',
-    examples: Object.freeze(['!s2']),
+      'Envie ou responda a uma foto/vídeo com {prefix}s2. A proporção original é mantida e o espaço vazio do quadrado fica transparente.',
+    usage: '{prefix}s2 (responda ou envie uma foto/vídeo)',
+    examples: Object.freeze(['{prefix}s2']),
   }),
   Object.freeze({
     name: 'sticker3',
@@ -27,9 +27,9 @@ const COMMANDS = Object.freeze([
     mode: 'sound',
     description: 'Transforma vídeo em figurinha 512×512 com áudio.',
     tutorial:
-      'Envie ou responda a um vídeo com !s3. O vídeo é esticado para 512×512 e o áudio é incluído quando existir. Fotos funcionam como !s.',
-    usage: '!s3 (responda ou envie um vídeo)',
-    examples: Object.freeze(['!s3']),
+      'Envie ou responda a um vídeo com {prefix}s3. O vídeo é esticado para 512×512 e o áudio é incluído quando existir. Fotos funcionam como {prefix}s.',
+    usage: '{prefix}s3 (responda ou envie um vídeo)',
+    examples: Object.freeze(['{prefix}s3']),
   }),
 ]);
 

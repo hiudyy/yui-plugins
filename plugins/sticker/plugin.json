@@ -1,7 +1,7 @@
 {
   "id": "sticker",
   "name": "Figurinhas",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": 1,
   "entry": "index.js",
   "description": "Converte fotos e vídeos em figurinhas 512×512, com áudio opcional.",
