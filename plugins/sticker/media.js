@@ -1742,10 +1742,10 @@ const BRAT_BACKGROUNDS = Object.freeze({
   white: '#FFFFFF',
 });
 
-/** Parses `brat [green|white] <texto>`, defaulting to the green style. */
+/** Parses `brat [white|green] <texto>`, defaulting to the white style. */
 export function parseBratArgs(rawArgs) {
   const parts = String(rawArgs ?? '').trim().split(/\s+/).filter(Boolean);
-  let style = 'green';
+  let style = 'white';
 
   if (parts.length > 0) {
     const first = parts[0].toLowerCase();
@@ -1938,7 +1938,7 @@ export function createBratHandler({ config, deps = {} } = {}) {
 
     if (!text) {
       await commandCtx.reply(
-        '⚠️ Use: brat [green|white] <texto> (ex.: brat the moment).',
+        '⚠️ Use: brat [white|green] <texto> (ex.: brat the moment).',
       );
       return;
     }

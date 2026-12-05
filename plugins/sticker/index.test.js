@@ -1518,11 +1518,12 @@ test('stickerTextPointsize diminui para textos longos', () => {
 });
 
 test('parseBratArgs lê o estilo opcional', () => {
-  assert.deepEqual(parseBratArgs('the moment'), { style: 'green', text: 'the moment' });
+  assert.deepEqual(parseBratArgs('the moment'), { style: 'white', text: 'the moment' });
   assert.deepEqual(parseBratArgs('white the moment'), { style: 'white', text: 'the moment' });
   assert.deepEqual(parseBratArgs('branco teste'), { style: 'white', text: 'teste' });
   assert.deepEqual(parseBratArgs('verde teste'), { style: 'green', text: 'teste' });
-  assert.deepEqual(parseBratArgs('   '), { style: 'green', text: '' });
+  assert.deepEqual(parseBratArgs('green teste'), { style: 'green', text: 'teste' });
+  assert.deepEqual(parseBratArgs('   '), { style: 'white', text: '' });
 });
 
 test('fitBratLayout cresce a fonte até caber', () => {
@@ -1562,7 +1563,7 @@ test('buildBratImageArgs usa a cor, justifica e aplica blur', () => {
   assert.ok(args.includes('1000x1000'));
 });
 
-test('brat gera figurinha verde por padrão', async () => {
+test('brat gera figurinha branca por padrão', async () => {
   const { ctx, whatsapp, registered, sentStickers } = createCtx();
   const magickCalls = [];
 
@@ -1583,7 +1584,7 @@ test('brat gera figurinha verde por padrão', async () => {
   );
 
   assert.equal(magickCalls.length, 1);
-  assert.ok(magickCalls[0].includes('xc:#8ACF00'));
+  assert.ok(magickCalls[0].includes('xc:#FFFFFF'));
   assert.ok(magickCalls[0].includes('-blur'));
   assert.equal(sentStickers.length, 1);
   assert.equal(sentStickers[0].buffer.toString(), 'webp-brat');
@@ -1591,7 +1592,7 @@ test('brat gera figurinha verde por padrão', async () => {
   assert.equal(sentStickers[0].options.quote, event);
 });
 
-test('brat white usa fundo branco', async () => {
+test('brat green usa fundo verde', async () => {
   const { ctx, whatsapp, registered, sentStickers } = createCtx();
   const magickCalls = [];
 
@@ -1607,13 +1608,13 @@ test('brat white usa fundo branco', async () => {
 
   await registered[10].run(
     createCommandCtx({
-      message: { key: { id: 'x' }, message: { conversation: '!brat white the moment' } },
+      message: { key: { id: 'x' }, message: { conversation: '!brat green the moment' } },
       whatsapp,
-      rawArgs: 'white the moment',
+      rawArgs: 'green the moment',
     }),
   );
 
-  assert.ok(magickCalls[0].includes('xc:#FFFFFF'));
+  assert.ok(magickCalls[0].includes('xc:#8ACF00'));
   assert.equal(sentStickers.length, 1);
 });
 
@@ -1633,5 +1634,5 @@ test('brat sem texto pede o texto', async () => {
   );
 
   assert.equal(sentStickers.length, 0);
-  assert.match(replies[0], /brat \[green\|white\]/);
+  assert.match(replies[0], /brat \[white\|green\]/);
 });

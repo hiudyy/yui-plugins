@@ -133,11 +133,11 @@ const BRAT_COMMANDS = Object.freeze([
     aliases: Object.freeze(['bratgen']),
     description: 'Cria uma figurinha no estilo brat com o texto digitado.',
     tutorial:
-      'Use {prefix}brat <texto> para o estilo verde clássico ou {prefix}brat white <texto> para o fundo branco.',
-    usage: '{prefix}brat [green|white] <texto>',
+      'Use {prefix}brat <texto> para o fundo branco (padrão) ou {prefix}brat green <texto> para o estilo verde clássico.',
+    usage: '{prefix}brat [white|green] <texto>',
     examples: Object.freeze([
       '{prefix}brat the moment',
-      '{prefix}brat white the moment',
+      '{prefix}brat green the moment',
     ]),
   }),
 ]);
