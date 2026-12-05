@@ -682,6 +682,28 @@ test('extractSticker detecta figurinha com áudio', () => {
   assert.equal(sticker.sound, true);
 });
 
+test('extractSticker acha o áudio mesmo fora do stickerMessage', () => {
+  const audio = {
+    mimetype: 'audio/ogg; codecs=opus',
+    directPath: '/audio',
+    mediaKey: new Uint8Array(32),
+    seconds: 2,
+  };
+  const sticker = extractSticker({
+    message: {
+      audioStickerMessage: {
+        message: {
+          stickerMessage: { mimetype: 'image/webp' },
+          audioMessage: audio,
+        },
+      },
+    },
+  });
+
+  assert.equal(sticker.sound, true);
+  assert.equal(sticker.audio, audio);
+});
+
 test('renameExif troca autor/pacote e preserva o restante', () => {
   const webp = riff([
     makeChunk('VP8X', vp8xPayload()),

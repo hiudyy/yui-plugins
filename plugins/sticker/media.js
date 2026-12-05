@@ -168,18 +168,74 @@ export function extractMedia(event) {
   return { ...fromQuote, source: quotedInner, fromQuote: true };
 }
 
+function looksLikeAudio(node) {
+  return (
+    node &&
+    typeof node === 'object' &&
+    typeof node.mimetype === 'string' &&
+    node.mimetype.startsWith('audio/') &&
+    node.directPath &&
+    node.mediaKey
+  );
+}
+
+/** Depth-first search for an audio media node anywhere in the message tree. */
+function findAudioNode(root, depth = 0) {
+  if (!root || typeof root !== 'object' || depth > 10) return null;
+  if (root instanceof Uint8Array) return null;
+  if (looksLikeAudio(root)) return root;
+
+  for (const key of Object.keys(root)) {
+    const value = root[key];
+
+    if (key === 'audioMessage' && value && typeof value === 'object') {
+      if (value.directPath && value.mediaKey) return value;
+    }
+  }
+
+  for (const key of Object.keys(root)) {
+    const value = root[key];
+
+    if (value && typeof value === 'object' && !(value instanceof Uint8Array)) {
+      const found = findAudioNode(value, depth + 1);
+
+      if (found) return found;
+    }
+  }
+
+  return null;
+}
+
+/** Compact, bytes-free view of a message tree for diagnostics. */
+function describeMessage(value, depth = 0) {
+  if (value === null || value === undefined) return value;
+  if (value instanceof Uint8Array) return `<bytes:${value.length}>`;
+  if (typeof value !== 'object') return typeof value;
+  if (Array.isArray(value)) return `[${value.length}]`;
+  if (depth >= 5) return '{…}';
+
+  const out = {};
+
+  for (const key of Object.keys(value)) {
+    out[key] = describeMessage(value[key], depth + 1);
+  }
+
+  return out;
+}
+
 function stickerFromInner(inner) {
   if (!inner) return null;
 
   if (inner.stickerMessage) {
     // Sound stickers carry the audio either inside the sticker node or as a
     // sibling of it, depending on the client that produced the message.
-    const audio = inner.stickerMessage.audioMessage ?? inner.audioMessage ?? null;
+    const audio =
+      inner.stickerMessage.audioMessage ?? inner.audioMessage ?? findAudioNode(inner);
 
     return {
       node: inner.stickerMessage,
       source: inner,
-      audio,
+      audio: audio ?? null,
       sound: Boolean(audio),
     };
   }
@@ -855,6 +911,12 @@ export function createMetaHandler({ config, deps = {} }) {
 
   return async function handle(commandCtx, { author, pack }) {
     const sticker = extractSticker(commandCtx.message);
+
+    commandCtx.logger?.debug?.(
+      `[sticker] meta som=${sticker?.sound === true} estrutura=${JSON.stringify(
+        describeMessage(commandCtx.message?.message),
+      )}`,
+    );
 
     if (!sticker) {
       await commandCtx.reply('⚠️ Responda a uma figurinha com o comando.');
