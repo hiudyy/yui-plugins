@@ -1,0 +1,86 @@
+{
+  "id": "sticker",
+  "name": "Figurinhas",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.js",
+  "description": "Converte fotos e vídeos em figurinhas 512×512, com áudio opcional.",
+  "source": "https://github.com/hiudyy/yui-plugins#path=plugins/sticker&ref=main",
+  "capabilities": [
+    "messages.read",
+    "messages.send",
+    "whatsapp.raw"
+  ],
+  "minHostVersion": "1.0.1",
+  "timeoutMs": 60000,
+  "defaultConfig": {
+    "cooldownMs": 1000,
+    "ffmpegPath": "ffmpeg",
+    "ffprobePath": "ffprobe",
+    "maxDurationSec": 10,
+    "maxStaticBytes": 100000,
+    "maxAnimatedBytes": 500000,
+    "maxSoundBytes": 950000,
+    "maxMediaBytes": 67108864,
+    "packName": "Yui Stickers",
+    "publisher": "Yui",
+    "emojis": "🔊"
+  },
+  "configSchema": {
+    "cooldownMs": {
+      "type": "number",
+      "default": 1000,
+      "description": "Tempo de espera entre usos do comando, em milissegundos."
+    },
+    "ffmpegPath": {
+      "type": "string",
+      "default": "ffmpeg",
+      "description": "Caminho ou nome do executável ffmpeg."
+    },
+    "ffprobePath": {
+      "type": "string",
+      "default": "ffprobe",
+      "description": "Caminho ou nome do executável ffprobe."
+    },
+    "maxDurationSec": {
+      "type": "number",
+      "default": 10,
+      "description": "Duração máxima da figurinha animada, em segundos."
+    },
+    "maxStaticBytes": {
+      "type": "number",
+      "default": 100000,
+      "description": "Tamanho máximo da figurinha estática, em bytes."
+    },
+    "maxAnimatedBytes": {
+      "type": "number",
+      "default": 500000,
+      "description": "Tamanho máximo da figurinha animada, em bytes."
+    },
+    "maxSoundBytes": {
+      "type": "number",
+      "default": 950000,
+      "description": "Tamanho máximo da figurinha com áudio, em bytes."
+    },
+    "maxMediaBytes": {
+      "type": "number",
+      "default": 67108864,
+      "description": "Tamanho máximo da mídia baixada, em bytes."
+    },
+    "packName": {
+      "type": "string",
+      "default": "Yui Stickers",
+      "description": "Nome do pacote gravado no EXIF da figurinha com áudio."
+    },
+    "publisher": {
+      "type": "string",
+      "default": "Yui",
+      "description": "Autor do pacote gravado no EXIF da figurinha com áudio."
+    },
+    "emojis": {
+      "type": "string",
+      "default": "🔊",
+      "description": "Emojis associados à figurinha, separados por vírgula."
+    }
+  }
+}
