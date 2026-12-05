@@ -1196,7 +1196,7 @@ function quotedStickerEvent(quotedMessage, extra = {}) {
   };
 }
 
-function createExportDeps({ webp, ffmpegCalls = [], magickCalls = [] } = {}) {
+function createExportDeps({ webp, ffmpegCalls = [], magickCalls = [], pipeCalls = [] } = {}) {
   return {
     downloadMediaToFile: async ({ dest }) => {
       if (dest.endsWith('audio.ogg')) {
@@ -1211,7 +1211,13 @@ function createExportDeps({ webp, ffmpegCalls = [], magickCalls = [] } = {}) {
     },
     runMagick: async (path, args) => {
       magickCalls.push(args);
-      await writeFile(args[args.length - 1], Buffer.from('magick-out'));
+      const last = String(args[args.length - 1]);
+      const out = last.startsWith('rgb:') ? last.slice(4) : last;
+      await writeFile(out, Buffer.from('magick-out'));
+    },
+    pipeFramesToVideo: async (options) => {
+      pipeCalls.push(options);
+      await writeFile(options.outputPath, Buffer.from('ffmpeg-out'));
     },
     ensureMagick: async () => {},
     probeMedia: async () => ({ width: 512, height: 512, durationSec: 2 }),
@@ -1259,7 +1265,7 @@ test('toimg usa o primeiro frame da figurinha animada', async () => {
 
   assert.equal(ffmpegCalls.length, 0);
   assert.equal(magickCalls.length, 1);
-  assert.match(magickCalls[0][0], /\[0\]$/);
+  assert.ok(magickCalls[0].includes('-coalesce'));
   assert.equal(sentMedia.length, 1);
   assert.equal(sentMedia[0].type, 'image');
   assert.equal(sentMedia[0].buffer.toString(), 'magick-out');
@@ -1267,11 +1273,10 @@ test('toimg usa o primeiro frame da figurinha animada', async () => {
 
 test('tomp4 converte figurinha animada em vídeo', async () => {
   const { ctx, whatsapp, registered, sentMedia } = createCtx();
-  const ffmpegCalls = [];
-  const magickCalls = [];
+  const pipeCalls = [];
 
   await createStickerPlugin(
-    createExportDeps({ webp: animatedWebp(), ffmpegCalls, magickCalls }),
+    createExportDeps({ webp: animatedWebp(), pipeCalls }),
   ).setup(ctx);
 
   const event = quotedStickerEvent({ stickerMessage: { mimetype: 'image/webp' } });
@@ -1280,8 +1285,9 @@ test('tomp4 converte figurinha animada em vídeo', async () => {
     createCommandCtx({ message: event, whatsapp, reply: async () => {} }),
   );
 
-  assert.equal(magickCalls.length, 1);
-  assert.equal(ffmpegCalls.length, 1);
+  assert.equal(pipeCalls.length, 1);
+  assert.equal(pipeCalls[0].width, 512);
+  assert.ok(pipeCalls[0].fps > 0);
   assert.equal(sentMedia.length, 1);
   assert.equal(sentMedia[0].type, 'video');
   assert.equal(sentMedia[0].buffer.toString(), 'ffmpeg-out');
@@ -1291,8 +1297,7 @@ test('tomp4 converte figurinha animada em vídeo', async () => {
 
 test('tomp4 inclui o áudio da figurinha animada com som', async () => {
   const { ctx, whatsapp, registered, sentMedia } = createCtx();
-  const ffmpegCalls = [];
-  const magickCalls = [];
+  const pipeCalls = [];
   const audio = {
     mimetype: 'audio/ogg; codecs=opus',
     directPath: '/audio',
@@ -1301,7 +1306,7 @@ test('tomp4 inclui o áudio da figurinha animada com som', async () => {
   };
 
   await createStickerPlugin(
-    createExportDeps({ webp: animatedWebp(), ffmpegCalls, magickCalls }),
+    createExportDeps({ webp: animatedWebp(), pipeCalls }),
   ).setup(ctx);
 
   const event = quotedStickerEvent({
@@ -1314,11 +1319,8 @@ test('tomp4 inclui o áudio da figurinha animada com som', async () => {
 
   assert.equal(sentMedia.length, 1);
   assert.equal(sentMedia[0].type, 'video');
-
-  const args = ffmpegCalls[0];
-
-  assert.ok(args.some((arg) => String(arg).endsWith('audio.ogg')));
-  assert.ok(args.includes('-c:a'));
+  assert.equal(pipeCalls.length, 1);
+  assert.ok(String(pipeCalls[0].audioPath).endsWith('audio.ogg'));
 });
 
 test('tomp4 manda imagem e áudio para figurinha estática com som', async () => {

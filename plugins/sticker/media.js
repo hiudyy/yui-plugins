@@ -1,10 +1,11 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
+  animationInfo,
   buildSoundStickerMeta,
   firstFrameLength,
   injectExif,
@@ -435,6 +436,126 @@ export async function runMagick(magickPath, args, timeoutMs = 30_000) {
   await execFileAsync(magickPath, args, {
     timeout: timeoutMs,
     maxBuffer: 16 * 1024 * 1024,
+  });
+}
+
+/**
+ * Streams raw RGB frames from ImageMagick into ffmpeg, so the conversion never
+ * writes a multi-megabyte frame dump to disk. `audioPath` is optional; when
+ * present the audio is muxed into the MP4.
+ */
+export function pipeFramesToVideo({
+  magickPath,
+  ffmpegPath,
+  webpPath,
+  width,
+  height,
+  fps,
+  audioPath,
+  outputPath,
+  timeoutMs = 60_000,
+}) {
+  return new Promise((resolve, reject) => {
+    const magickArgs = [
+      webpPath,
+      '-coalesce',
+      '-background',
+      'white',
+      '-alpha',
+      'remove',
+      '-alpha',
+      'off',
+      '-depth',
+      '8',
+      'rgb:-',
+    ];
+    const ffmpegArgs = [
+      '-y',
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-f',
+      'rawvideo',
+      '-pix_fmt',
+      'rgb24',
+      '-s',
+      `${width}x${height}`,
+      '-r',
+      String(fps),
+      '-i',
+      '-',
+    ];
+
+    if (audioPath) ffmpegArgs.push('-i', audioPath);
+
+    ffmpegArgs.push('-c:v', 'libx264', '-pix_fmt', 'yuv420p');
+
+    if (audioPath) ffmpegArgs.push('-c:a', 'aac', '-b:a', '96k', '-shortest');
+
+    ffmpegArgs.push('-movflags', '+faststart', outputPath);
+
+    const magick = spawn(magickPath, magickArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const ffmpeg = spawn(ffmpegPath, ffmpegArgs, { stdio: ['pipe', 'ignore', 'pipe'] });
+
+    let magickErr = '';
+    let ffmpegErr = '';
+    let settled = false;
+
+    const finish = (error) => {
+      if (settled) return;
+
+      settled = true;
+      clearTimeout(timer);
+
+      if (error) reject(error);
+      else resolve();
+    };
+
+    const timer = setTimeout(() => {
+      magick.kill('SIGKILL');
+      ffmpeg.kill('SIGKILL');
+      finish(new Error('Conversão de vídeo excedeu o tempo limite.'));
+    }, timeoutMs);
+
+    magick.stderr.on('data', (chunk) => {
+      if (magickErr.length < 8192) magickErr += chunk.toString();
+    });
+    ffmpeg.stderr.on('data', (chunk) => {
+      if (ffmpegErr.length < 8192) ffmpegErr += chunk.toString();
+    });
+
+    magick.on('error', finish);
+    ffmpeg.on('error', finish);
+
+    // A closed pipe on either side is expected when the other process exits.
+    magick.stdout.on('error', () => {});
+    ffmpeg.stdin.on('error', () => {});
+
+    magick.stdout.pipe(ffmpeg.stdin);
+
+    let magickCode = null;
+    let ffmpegCode = null;
+
+    const check = () => {
+      if (magickCode === null || ffmpegCode === null) return;
+
+      if (magickCode !== 0) {
+        finish(new Error(`ImageMagick falhou (código ${magickCode}): ${magickErr.trim()}`));
+      } else if (ffmpegCode !== 0) {
+        finish(new Error(`ffmpeg falhou (código ${ffmpegCode}): ${ffmpegErr.trim()}`));
+      } else {
+        finish();
+      }
+    };
+
+    magick.on('close', (code) => {
+      magickCode = code;
+      check();
+    });
+    ffmpeg.on('close', (code) => {
+      ffmpegCode = code;
+      check();
+    });
   });
 }
 
@@ -1035,6 +1156,7 @@ export function createExportHandler({ config, deps = {}, resolveOriginal } = {})
   const download = deps.downloadMediaToFile ?? downloadMediaToFile;
   const ffmpeg = deps.runFfmpeg ?? runFfmpeg;
   const magick = deps.runMagick ?? runMagick;
+  const pipeFrames = deps.pipeFramesToVideo ?? pipeFramesToVideo;
   const probe = deps.probeMedia ?? probeMedia;
   const ensureImageTools = deps.ensureMagick ?? ensureMagick;
 
@@ -1059,7 +1181,12 @@ export function createExportHandler({ config, deps = {}, resolveOriginal } = {})
   async function sendFirstFrameImage(commandCtx, { webpPath, pngPath, animated }) {
     if (animated) {
       await ensureImageTools({ magickPath: config.magickPath });
-      await magick(config.magickPath, [`${webpPath}[0]`, pngPath], 20_000);
+      // Coalesce first so a partial first frame is composited onto the canvas.
+      await magick(
+        config.magickPath,
+        [webpPath, '-coalesce', '-delete', '1--1', pngPath],
+        20_000,
+      );
     } else {
       await ffmpeg(
         config.ffmpegPath,
@@ -1094,43 +1221,41 @@ export function createExportHandler({ config, deps = {}, resolveOriginal } = {})
     });
   }
 
-  async function sendVideo(commandCtx, { webpPath, audio, workDir }) {
+  async function sendVideo(commandCtx, { webpPath, webp, audio, workDir }) {
     await ensureImageTools({ magickPath: config.magickPath });
 
-    const gifPath = join(workDir, 'anim.gif');
-
-    // Video has no alpha channel; flatten transparent areas onto white.
-    await magick(
-      config.magickPath,
-      [webpPath, '-background', 'white', '-alpha', 'remove', '-alpha', 'off', gifPath],
-      30_000,
-    );
-
+    const animation = animationInfo(webp) ?? {};
+    const width = animation.width || 512;
+    const height = animation.height || 512;
+    const fps = animation.fps > 0 ? animation.fps : 15;
     const mp4Path = join(workDir, 'out.mp4');
-    const args = ['-i', gifPath];
+    let audioPath = null;
 
     if (audio) {
-      const audioPath = join(workDir, 'audio.ogg');
-
+      audioPath = join(workDir, 'audio.ogg');
       await downloadAudio(commandCtx, audio, audioPath);
-      args.push('-i', audioPath);
     }
 
-    args.push('-c:v', 'libx264', '-pix_fmt', 'yuv420p');
-
-    if (audio) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest');
-
-    args.push('-movflags', '+faststart', mp4Path);
-
-    await ffmpeg(config.ffmpegPath, args, 30_000);
+    // Stream coalesced frames from ImageMagick straight into ffmpeg. This keeps
+    // every original frame (no lossy GIF step) and avoids a large temp file.
+    await pipeFrames({
+      magickPath: config.magickPath,
+      ffmpegPath: config.ffmpegPath,
+      webpPath,
+      width,
+      height,
+      fps,
+      audioPath,
+      outputPath: mp4Path,
+    });
 
     const mp4 = await readFile(mp4Path);
     const info = await probe({ file: mp4Path, ffprobePath: config.ffprobePath });
 
     await commandCtx.whatsapp.sendVideo(commandCtx.chat.jid, mp4, {
       mimetype: 'video/mp4',
-      width: info.width || 512,
-      height: info.height || 512,
+      width: info.width || width,
+      height: info.height || height,
       seconds: Math.max(1, Math.round(info.durationSec || 0)),
       quote: commandCtx.message,
     });
@@ -1153,7 +1278,12 @@ export function createExportHandler({ config, deps = {}, resolveOriginal } = {})
 
       await downloadSticker(commandCtx, sticker, webpPath);
 
-      const animated = isAnimatedWebp(await readFile(webpPath));
+      const webp = await readFile(webpPath);
+      const animated = isAnimatedWebp(webp);
+
+      commandCtx.logger?.debug?.(
+        `[sticker] export ${target}: animado=${animated} som=${Boolean(sticker.audio)}`,
+      );
 
       if (target === 'img') {
         await sendFirstFrameImage(commandCtx, {
@@ -1182,7 +1312,7 @@ export function createExportHandler({ config, deps = {}, resolveOriginal } = {})
         return;
       }
 
-      await sendVideo(commandCtx, { webpPath, audio: sticker.audio, workDir });
+      await sendVideo(commandCtx, { webpPath, webp, audio: sticker.audio, workDir });
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => {});
     }

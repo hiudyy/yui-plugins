@@ -137,6 +137,33 @@ export function firstFrameLength(buffer) {
   return null;
 }
 
+/**
+ * Frame count, total duration and canvas size of an animated WebP, read from
+ * the ANMF chunk headers. Returns null for a static WebP.
+ */
+export function animationInfo(buffer) {
+  const chunks = readChunks(buffer);
+  const frames = chunks.filter((chunk) => chunk.fourcc === 'ANMF');
+
+  if (frames.length === 0) return null;
+
+  let durationMs = 0;
+
+  for (const frame of frames) {
+    if (frame.data.length >= 15) durationMs += readUInt24LE(frame.data, 12);
+  }
+
+  const { width, height } = inferDimensions(chunks);
+
+  return {
+    frames: frames.length,
+    durationMs,
+    width,
+    height,
+    fps: durationMs > 0 ? (frames.length * 1000) / durationMs : 15,
+  };
+}
+
 /** Builds the big-endian TIFF EXIF payload used by WhatsApp stickers. */
 export function buildExif(meta) {
   const jsonBytes = Buffer.from(JSON.stringify(meta), 'utf8');
