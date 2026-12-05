@@ -1,10 +1,10 @@
 {
   "id": "ping",
   "name": "Ping",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "apiVersion": 1,
   "entry": "index.js",
-  "description": "Responde com tempo online, memória e latência.",
+  "description": "Responde com uptime, memória, carga, plugins e latência.",
   "source": "https://github.com/hiudyy/yui-plugins#path=plugins/ping&ref=main",
   "defaultConfig": {
     "cooldownMs": 1000
@@ -15,5 +15,8 @@
       "default": 1000,
       "description": "Tempo de espera entre usos do comando, em milissegundos."
     }
-  }
+  },
+  "capabilities": [
+    "messages.read"
+  ]
 }
