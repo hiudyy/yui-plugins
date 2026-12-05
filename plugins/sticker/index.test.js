@@ -1317,10 +1317,14 @@ test('tomp4 inclui o áudio da figurinha animada com som', async () => {
     createCommandCtx({ message: event, whatsapp, reply: async () => {} }),
   );
 
-  assert.equal(sentMedia.length, 1);
-  assert.equal(sentMedia[0].type, 'video');
   assert.equal(pipeCalls.length, 1);
   assert.ok(String(pipeCalls[0].audioPath).endsWith('audio.ogg'));
+  assert.equal(sentMedia.length, 2);
+  assert.equal(sentMedia[0].type, 'video');
+  assert.equal(sentMedia[1].type, 'audio');
+  assert.equal(sentMedia[1].buffer.toString(), 'audio-bytes');
+  assert.equal(sentMedia[1].options.mimetype, 'audio/ogg; codecs=opus');
+  assert.equal(sentMedia[1].options.quote, event);
 });
 
 test('tomp4 manda imagem e áudio para figurinha estática com som', async () => {

@@ -1178,8 +1178,8 @@ export function createExportHandler({ config, deps = {}, resolveOriginal } = {})
     });
   }
 
-  async function sendFirstFrameImage(commandCtx, { webpPath, pngPath, animated }) {
-    if (animated) {
+  async function sendFirstFrameImage(commandCtx, { webpPath, pngPath, needsMagick }) {
+    if (needsMagick) {
       await ensureImageTools({ magickPath: config.magickPath });
       // Coalesce first so a partial first frame is composited onto the canvas.
       await magick(
@@ -1206,12 +1206,12 @@ export function createExportHandler({ config, deps = {}, resolveOriginal } = {})
     });
   }
 
-  async function sendAudio(commandCtx, audio, workDir) {
-    const audioPath = join(workDir, 'audio.ogg');
+  async function sendAudio(commandCtx, { audio, audioPath, workDir }) {
+    const path = audioPath ?? join(workDir, 'audio.ogg');
 
-    await downloadAudio(commandCtx, audio, audioPath);
+    if (!audioPath) await downloadAudio(commandCtx, audio, path);
 
-    const buffer = await readFile(audioPath);
+    const buffer = await readFile(path);
 
     await commandCtx.whatsapp.sendAudio(commandCtx.chat.jid, buffer, {
       mimetype: 'audio/ogg; codecs=opus',
@@ -1221,20 +1221,13 @@ export function createExportHandler({ config, deps = {}, resolveOriginal } = {})
     });
   }
 
-  async function sendVideo(commandCtx, { webpPath, webp, audio, workDir }) {
+  async function sendVideo(commandCtx, { webpPath, animation, audioPath, workDir }) {
     await ensureImageTools({ magickPath: config.magickPath });
 
-    const animation = animationInfo(webp) ?? {};
-    const width = animation.width || 512;
-    const height = animation.height || 512;
-    const fps = animation.fps > 0 ? animation.fps : 15;
+    const width = animation?.width || 512;
+    const height = animation?.height || 512;
+    const fps = animation?.fps > 0 ? animation.fps : 15;
     const mp4Path = join(workDir, 'out.mp4');
-    let audioPath = null;
-
-    if (audio) {
-      audioPath = join(workDir, 'audio.ogg');
-      await downloadAudio(commandCtx, audio, audioPath);
-    }
 
     // Stream coalesced frames from ImageMagick straight into ffmpeg. This keeps
     // every original frame (no lossy GIF step) and avoids a large temp file.
@@ -1279,7 +1272,8 @@ export function createExportHandler({ config, deps = {}, resolveOriginal } = {})
       await downloadSticker(commandCtx, sticker, webpPath);
 
       const webp = await readFile(webpPath);
-      const animated = isAnimatedWebp(webp);
+      const animation = animationInfo(webp);
+      const animated = animation !== null;
 
       commandCtx.logger?.debug?.(
         `[sticker] export ${target}: animado=${animated} som=${Boolean(sticker.audio)}`,
@@ -1289,7 +1283,7 @@ export function createExportHandler({ config, deps = {}, resolveOriginal } = {})
         await sendFirstFrameImage(commandCtx, {
           webpPath,
           pngPath: join(workDir, 'out.png'),
-          animated,
+          needsMagick: animated,
         });
         return;
       }
@@ -1306,13 +1300,23 @@ export function createExportHandler({ config, deps = {}, resolveOriginal } = {})
         await sendFirstFrameImage(commandCtx, {
           webpPath,
           pngPath: join(workDir, 'out.png'),
-          animated: false,
+          needsMagick: false,
         });
-        await sendAudio(commandCtx, sticker.audio, workDir);
+        await sendAudio(commandCtx, { audio: sticker.audio, workDir });
         return;
       }
 
-      await sendVideo(commandCtx, { webpPath, webp, audio: sticker.audio, workDir });
+      const audioPath = sticker.audio ? join(workDir, 'audio.ogg') : null;
+
+      if (audioPath) await downloadAudio(commandCtx, sticker.audio, audioPath);
+
+      // The video already carries the audio, but the audio is also sent on its
+      // own so it can be saved or forwarded independently.
+      await sendVideo(commandCtx, { webpPath, animation, audioPath, workDir });
+
+      if (audioPath) {
+        await sendAudio(commandCtx, { audio: sticker.audio, audioPath, workDir });
+      }
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => {});
     }
