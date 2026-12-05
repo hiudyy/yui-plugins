@@ -1556,6 +1556,10 @@ test('buildBratImageArgs usa a cor, justifica e aplica blur', () => {
   assert.ok(args.includes('0x7'));
   assert.equal(args.filter((arg) => arg === '-annotate').length, 2);
   assert.ok(args.some((arg) => String(arg).startsWith('+740.0+')));
+  assert.ok(args.includes('-trim'));
+  assert.ok(args.includes('+repage'));
+  assert.ok(args.includes('-extent'));
+  assert.ok(args.includes('1000x1000'));
 });
 
 test('brat gera figurinha verde por padrão', async () => {

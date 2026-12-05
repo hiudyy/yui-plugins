@@ -1845,7 +1845,9 @@ export function buildBratImageArgs({
   const widths = new Map(words.map((word) => [word, (widths100.get(word) ?? 0) * scale]));
   const lineHeight = pointsize * BRAT_LINE_HEIGHT;
   const totalHeight = lines.length * lineHeight;
-  const startY = (BRAT_SIZE - totalHeight) / 2 + pointsize * 0.9;
+  // `-annotate` positions the top of the text box, not the baseline; the block
+  // is trimmed and re-centered afterwards, so only a safe start is needed here.
+  const startY = (BRAT_SIZE - totalHeight) / 2;
   const args = [
     '-size',
     `${BRAT_SIZE}x${BRAT_SIZE}`,
@@ -1881,6 +1883,17 @@ export function buildBratImageArgs({
       x += widths.get(word) + gap;
     }
   });
+
+  args.push(
+    '-trim',
+    '+repage',
+    '-background',
+    background,
+    '-gravity',
+    'center',
+    '-extent',
+    `${BRAT_SIZE}x${BRAT_SIZE}`,
+  );
 
   if (blur > 0) args.push('-blur', `0x${blur}`);
 
