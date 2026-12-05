@@ -1,4 +1,5 @@
 import {
+  createExportHandler,
   createMetaHandler,
   createStickerHandler,
   createTakeSaveHandler,
@@ -78,6 +79,29 @@ const META_COMMANDS = Object.freeze([
   }),
 ]);
 
+const EXPORT_COMMANDS = Object.freeze([
+  Object.freeze({
+    name: 'toimg',
+    aliases: Object.freeze(['toimage', 'figimg']),
+    target: 'img',
+    description: 'Transforma a figurinha em imagem (primeiro frame se animada).',
+    tutorial:
+      'Responda a uma figurinha com {prefix}toimg. Figurinhas animadas viram o primeiro frame em PNG.',
+    usage: '{prefix}toimg (responda a uma figurinha)',
+    examples: Object.freeze(['{prefix}toimg']),
+  }),
+  Object.freeze({
+    name: 'tomp4',
+    aliases: Object.freeze(['tovideo', 'figvideo']),
+    target: 'mp4',
+    description: 'Transforma a figurinha animada em vídeo (com áudio se tiver).',
+    tutorial:
+      'Responda a uma figurinha animada com {prefix}tomp4. Se ela tiver áudio, o vídeo sai com o áudio; figurinha estática com áudio é enviada como imagem + áudio.',
+    usage: '{prefix}tomp4 (responda a uma figurinha animada)',
+    examples: Object.freeze(['{prefix}tomp4']),
+  }),
+]);
+
 function numberConfig(ctx, key, fallback, { allowZero = false } = {}) {
   const value = Number(ctx.config.get(key));
   const valid = Number.isFinite(value) && (allowZero ? value >= 0 : value > 0);
@@ -96,6 +120,7 @@ function readConfig(ctx) {
     cooldownMs: numberConfig(ctx, 'cooldownMs', 1000, { allowZero: true }),
     ffmpegPath: stringConfig(ctx, 'ffmpegPath', 'ffmpeg'),
     ffprobePath: stringConfig(ctx, 'ffprobePath', 'ffprobe'),
+    magickPath: stringConfig(ctx, 'magickPath', 'magick'),
     maxDurationSec: numberConfig(ctx, 'maxDurationSec', 10),
     maxStaticBytes: numberConfig(ctx, 'maxStaticBytes', 100_000),
     maxAnimatedBytes: numberConfig(ctx, 'maxAnimatedBytes', 500_000),
@@ -168,6 +193,7 @@ export function createStickerPlugin(deps = {}) {
 
       const metaHandler = createMetaHandler({ config, deps, resolveOriginal });
       const saveTake = createTakeSaveHandler({ config, deps });
+      const exportHandler = createExportHandler({ config, deps, resolveOriginal });
 
       for (const command of CONVERT_COMMANDS) {
         ctx.commands.register({
@@ -265,6 +291,31 @@ export function createStickerPlugin(deps = {}) {
               }
 
               await commandCtx.reply('⚠️ Essa figurinha não tem autor e pacote no EXIF.');
+            } catch (error) {
+              ctx.logger?.error?.(
+                `[sticker] ${command.name}: ${error?.message ?? error}`,
+              );
+              await commandCtx.reply(`⚠️ ${friendlyError(error)}`);
+            }
+          },
+        });
+      }
+
+      for (const command of EXPORT_COMMANDS) {
+        ctx.commands.register({
+          name: command.name,
+          aliases: command.aliases,
+          description: command.description,
+          tutorial: command.tutorial,
+          usage: command.usage,
+          examples: command.examples,
+          menu: 'fig',
+          scope: 'both',
+          permission: 'everyone',
+          cooldownMs: config.cooldownMs,
+          async run(commandCtx) {
+            try {
+              await exportHandler(commandCtx, command.target);
             } catch (error) {
               ctx.logger?.error?.(
                 `[sticker] ${command.name}: ${error?.message ?? error}`,

@@ -1,10 +1,10 @@
 {
   "id": "sticker",
   "name": "Figurinhas",
-  "version": "1.1.6",
+  "version": "1.2.0",
   "apiVersion": 1,
   "entry": "index.js",
-  "description": "Converte fotos e vídeos em figurinhas 512×512, renomeia autor/pacote e preserva o áudio.",
+  "description": "Converte fotos e vídeos em figurinhas 512×512, renomeia autor/pacote, preserva o áudio e exporta figurinhas para imagem ou vídeo.",
   "source": "https://github.com/hiudyy/yui-plugins#path=plugins/sticker&ref=main",
   "capabilities": [
     "messages.read",
@@ -19,6 +19,7 @@
     "cooldownMs": 1000,
     "ffmpegPath": "ffmpeg",
     "ffprobePath": "ffprobe",
+    "magickPath": "magick",
     "maxDurationSec": 10,
     "maxStaticBytes": 102400,
     "maxAnimatedBytes": 512000,
@@ -43,6 +44,11 @@
       "type": "string",
       "default": "ffprobe",
       "description": "Caminho ou nome do executável ffprobe."
+    },
+    "magickPath": {
+      "type": "string",
+      "default": "magick",
+      "description": "Caminho ou nome do executável ImageMagick (usado no toimg/tomp4 de figurinhas animadas)."
     },
     "maxDurationSec": {
       "type": "number",

@@ -31,6 +31,7 @@ const CONFIG = Object.freeze({
   cooldownMs: 1000,
   ffmpegPath: 'ffmpeg',
   ffprobePath: 'ffprobe',
+  magickPath: 'magick',
   maxDurationSec: 10,
   maxStaticBytes: 102400,
   maxAnimatedBytes: 512000,
@@ -69,6 +70,7 @@ function vp8xPayload(width = 512, height = 512, flags = 0x10) {
 function createCtx() {
   const registered = [];
   const sentStickers = [];
+  const sentMedia = [];
   const rawSends = [];
   const uploads = [];
   const errors = [];
@@ -76,6 +78,15 @@ function createCtx() {
   const whatsapp = {
     async sendSticker(jid, buffer, options) {
       sentStickers.push({ jid, buffer, options });
+    },
+    async sendImage(jid, buffer, options) {
+      sentMedia.push({ type: 'image', jid, buffer, options });
+    },
+    async sendVideo(jid, buffer, options) {
+      sentMedia.push({ type: 'video', jid, buffer, options });
+    },
+    async sendAudio(jid, buffer, options) {
+      sentMedia.push({ type: 'audio', jid, buffer, options });
     },
     async downloadMedia() {
       throw new Error('downloadMedia não deveria ser chamado neste teste.');
@@ -153,7 +164,7 @@ function createCtx() {
     whatsapp,
   };
 
-  return { ctx, whatsapp, registered, sentStickers, rawSends, uploads, errors, store, kvStore, db, listeners };
+  return { ctx, whatsapp, registered, sentStickers, sentMedia, rawSends, uploads, errors, store, kvStore, db, listeners };
 }
 
 function createCommandCtx({
@@ -391,7 +402,7 @@ test('plugin registra os comandos de conversão, rename e take', async () => {
 
   await createStickerPlugin().setup(ctx);
 
-  assert.equal(registered.length, 6);
+  assert.equal(registered.length, 8);
   assert.deepEqual(registered.map((entry) => entry.name), [
     'sticker',
     'sticker2',
@@ -399,6 +410,8 @@ test('plugin registra os comandos de conversão, rename e take', async () => {
     'rename',
     'take',
     'rgtake',
+    'toimg',
+    'tomp4',
   ]);
   assert.deepEqual(registered[0].aliases, ['s', 'f']);
   assert.deepEqual(registered[1].aliases, ['s2', 'f2']);
@@ -409,6 +422,8 @@ test('plugin registra os comandos de conversão, rename e take', async () => {
   assert.equal(registered[3].scope, 'both');
   assert.equal(registered[3].permission, 'everyone');
   assert.equal(registered[5].permission, 'everyone');
+  assert.equal(registered[6].permission, 'everyone');
+  assert.equal(registered[7].permission, 'everyone');
 });
 
 test('comando sem mídia responde com instrução', async () => {
@@ -1152,4 +1167,215 @@ test('rgtake é por usuário: takes de remetentes diferentes não se misturam', 
     author: 'Bob',
     pack: 'Bob Pack',
   });
+});
+
+function staticWebp() {
+  return riff([
+    makeChunk('VP8X', vp8xPayload(512, 512, 0x10)),
+    makeChunk('VP8 ', Buffer.alloc(24, 1)),
+  ]);
+}
+
+function animatedWebp() {
+  return riff([
+    makeChunk('VP8X', vp8xPayload(512, 512, 0x12)),
+    makeChunk('ANIM', Buffer.alloc(6)),
+    makeChunk('ANMF', Buffer.concat([Buffer.alloc(16), makeChunk('VP8 ', Buffer.alloc(24, 2))])),
+  ]);
+}
+
+function quotedStickerEvent(quotedMessage, extra = {}) {
+  return {
+    key: { id: 'cmd', remoteJid: '123@s.whatsapp.net', fromMe: false },
+    message: {
+      extendedTextMessage: {
+        text: '!cmd',
+        contextInfo: { quotedMessage, ...extra },
+      },
+    },
+  };
+}
+
+function createExportDeps({ webp, ffmpegCalls = [], magickCalls = [] } = {}) {
+  return {
+    downloadMediaToFile: async ({ dest }) => {
+      if (dest.endsWith('audio.ogg')) {
+        await writeFile(dest, Buffer.from('audio-bytes'));
+      } else {
+        await writeFile(dest, webp);
+      }
+    },
+    runFfmpeg: async (path, args) => {
+      ffmpegCalls.push(args);
+      await writeFile(args[args.length - 1], Buffer.from('ffmpeg-out'));
+    },
+    runMagick: async (path, args) => {
+      magickCalls.push(args);
+      await writeFile(args[args.length - 1], Buffer.from('magick-out'));
+    },
+    ensureMagick: async () => {},
+    probeMedia: async () => ({ width: 512, height: 512, durationSec: 2 }),
+  };
+}
+
+test('toimg converte figurinha estática em imagem', async () => {
+  const { ctx, whatsapp, registered, sentMedia } = createCtx();
+  const ffmpegCalls = [];
+  const magickCalls = [];
+
+  await createStickerPlugin(
+    createExportDeps({ webp: staticWebp(), ffmpegCalls, magickCalls }),
+  ).setup(ctx);
+
+  const event = quotedStickerEvent({ stickerMessage: { mimetype: 'image/webp' } });
+
+  await registered[6].run(
+    createCommandCtx({ message: event, whatsapp, reply: async () => {} }),
+  );
+
+  assert.equal(magickCalls.length, 0);
+  assert.equal(ffmpegCalls.length, 1);
+  assert.equal(sentMedia.length, 1);
+  assert.equal(sentMedia[0].type, 'image');
+  assert.equal(sentMedia[0].buffer.toString(), 'ffmpeg-out');
+  assert.equal(sentMedia[0].options.mimetype, 'image/png');
+  assert.equal(sentMedia[0].options.quote, event);
+});
+
+test('toimg usa o primeiro frame da figurinha animada', async () => {
+  const { ctx, whatsapp, registered, sentMedia } = createCtx();
+  const ffmpegCalls = [];
+  const magickCalls = [];
+
+  await createStickerPlugin(
+    createExportDeps({ webp: animatedWebp(), ffmpegCalls, magickCalls }),
+  ).setup(ctx);
+
+  const event = quotedStickerEvent({ stickerMessage: { mimetype: 'image/webp' } });
+
+  await registered[6].run(
+    createCommandCtx({ message: event, whatsapp, reply: async () => {} }),
+  );
+
+  assert.equal(ffmpegCalls.length, 0);
+  assert.equal(magickCalls.length, 1);
+  assert.match(magickCalls[0][0], /\[0\]$/);
+  assert.equal(sentMedia.length, 1);
+  assert.equal(sentMedia[0].type, 'image');
+  assert.equal(sentMedia[0].buffer.toString(), 'magick-out');
+});
+
+test('tomp4 converte figurinha animada em vídeo', async () => {
+  const { ctx, whatsapp, registered, sentMedia } = createCtx();
+  const ffmpegCalls = [];
+  const magickCalls = [];
+
+  await createStickerPlugin(
+    createExportDeps({ webp: animatedWebp(), ffmpegCalls, magickCalls }),
+  ).setup(ctx);
+
+  const event = quotedStickerEvent({ stickerMessage: { mimetype: 'image/webp' } });
+
+  await registered[7].run(
+    createCommandCtx({ message: event, whatsapp, reply: async () => {} }),
+  );
+
+  assert.equal(magickCalls.length, 1);
+  assert.equal(ffmpegCalls.length, 1);
+  assert.equal(sentMedia.length, 1);
+  assert.equal(sentMedia[0].type, 'video');
+  assert.equal(sentMedia[0].buffer.toString(), 'ffmpeg-out');
+  assert.equal(sentMedia[0].options.mimetype, 'video/mp4');
+  assert.equal(sentMedia[0].options.quote, event);
+});
+
+test('tomp4 inclui o áudio da figurinha animada com som', async () => {
+  const { ctx, whatsapp, registered, sentMedia } = createCtx();
+  const ffmpegCalls = [];
+  const magickCalls = [];
+  const audio = {
+    mimetype: 'audio/ogg; codecs=opus',
+    directPath: '/audio',
+    mediaKey: new Uint8Array(32),
+    seconds: 3,
+  };
+
+  await createStickerPlugin(
+    createExportDeps({ webp: animatedWebp(), ffmpegCalls, magickCalls }),
+  ).setup(ctx);
+
+  const event = quotedStickerEvent({
+    stickerMessage: { mimetype: 'image/webp', audioMessage: audio },
+  });
+
+  await registered[7].run(
+    createCommandCtx({ message: event, whatsapp, reply: async () => {} }),
+  );
+
+  assert.equal(sentMedia.length, 1);
+  assert.equal(sentMedia[0].type, 'video');
+
+  const args = ffmpegCalls[0];
+
+  assert.ok(args.some((arg) => String(arg).endsWith('audio.ogg')));
+  assert.ok(args.includes('-c:a'));
+});
+
+test('tomp4 manda imagem e áudio para figurinha estática com som', async () => {
+  const { ctx, whatsapp, registered, sentMedia } = createCtx();
+  const audio = {
+    mimetype: 'audio/ogg; codecs=opus',
+    directPath: '/audio',
+    mediaKey: new Uint8Array(32),
+    seconds: 3,
+  };
+
+  await createStickerPlugin(createExportDeps({ webp: staticWebp() })).setup(ctx);
+
+  const event = quotedStickerEvent({
+    stickerMessage: { mimetype: 'image/webp', audioMessage: audio },
+  });
+
+  await registered[7].run(
+    createCommandCtx({ message: event, whatsapp, reply: async () => {} }),
+  );
+
+  assert.equal(sentMedia.length, 2);
+  assert.equal(sentMedia[0].type, 'image');
+  assert.equal(sentMedia[1].type, 'audio');
+  assert.equal(sentMedia[1].buffer.toString(), 'audio-bytes');
+  assert.equal(sentMedia[1].options.mimetype, 'audio/ogg; codecs=opus');
+});
+
+test('tomp4 avisa quando a figurinha é estática sem áudio', async () => {
+  const { ctx, whatsapp, registered, sentMedia } = createCtx();
+  const replies = [];
+
+  await createStickerPlugin(createExportDeps({ webp: staticWebp() })).setup(ctx);
+
+  const event = quotedStickerEvent({ stickerMessage: { mimetype: 'image/webp' } });
+
+  await registered[7].run(
+    createCommandCtx({ message: event, whatsapp, reply: async (text) => replies.push(text) }),
+  );
+
+  assert.equal(sentMedia.length, 0);
+  assert.match(replies[0], /estática/);
+});
+
+test('toimg sem figurinha pede para responder', async () => {
+  const { ctx, whatsapp, registered } = createCtx();
+  const replies = [];
+
+  await createStickerPlugin(createExportDeps({ webp: staticWebp() })).setup(ctx);
+
+  await registered[6].run(
+    createCommandCtx({
+      message: { key: { id: 'x' }, message: { extendedTextMessage: { text: '!toimg' } } },
+      whatsapp,
+      reply: async (text) => replies.push(text),
+    }),
+  );
+
+  assert.match(replies[0], /figurinha/);
 });

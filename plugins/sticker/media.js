@@ -60,6 +60,13 @@ export class UnsupportedMediaError extends Error {
   }
 }
 
+export class ToolMissingError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ToolMissingError';
+  }
+}
+
 /** Descends every known envelope and returns the content-bearing message. */
 export function unwrapMessage(message) {
   let current = message;
@@ -392,6 +399,43 @@ async function runFfmpeg(ffmpegPath, args, timeoutMs) {
     ['-y', '-hide_banner', '-loglevel', 'error', ...args],
     { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 },
   );
+}
+
+let magickPromise = null;
+
+/** Verifies ImageMagick once; failures are not cached. */
+export async function ensureMagick({ magickPath }) {
+  if (magickPromise) return magickPromise;
+
+  const promise = (async () => {
+    try {
+      await execFileAsync(magickPath, ['-version'], { timeout: 10_000 });
+    } catch (error) {
+      const wrapped = new ToolMissingError(
+        `ImageMagick indisponível (${error?.code ?? error?.message ?? 'erro'}).`,
+      );
+      wrapped.cause = error;
+      throw wrapped;
+    }
+  })();
+
+  magickPromise = promise;
+  promise.catch(() => {
+    if (magickPromise === promise) magickPromise = null;
+  });
+
+  return promise;
+}
+
+/**
+ * ImageMagick decodes animated WebP (ffmpeg's webp decoder only reads the
+ * first still frame). It is only needed for animated stickers.
+ */
+export async function runMagick(magickPath, args, timeoutMs = 30_000) {
+  await execFileAsync(magickPath, args, {
+    timeout: timeoutMs,
+    maxBuffer: 16 * 1024 * 1024,
+  });
 }
 
 /** ffmpeg args for a 512×512 static sticker. */
@@ -867,26 +911,27 @@ export function applyStickerMeta(buffer, { author, pack, config, soundSha256 }) 
   return { buffer: out, isAnimated: animated };
 }
 
+/** Recovers the audio of a quoted sound sticker from its cached original. */
+export function recoverStickerAudio(sticker, resolveOriginal) {
+  if (!sticker || sticker.audio) return sticker;
+
+  const original = sticker.stanzaId ? resolveOriginal?.(sticker.stanzaId) : null;
+
+  if (!original) return sticker;
+
+  const full = extractSticker(original);
+
+  if (!full?.audio) return sticker;
+
+  return { ...sticker, audio: full.audio, sound: true };
+}
+
 /** Handler for `rename` and `take`: downloads the sticker and re-sends it. */
 export function createMetaHandler({ config, deps = {}, resolveOriginal } = {}) {
   const download = deps.downloadMediaToFile ?? downloadMediaToFile;
   const apply = deps.applyStickerMeta ?? applyStickerMeta;
   const sendSound = deps.sendSoundSticker ?? sendSoundSticker;
   const frameLength = deps.firstFrameLength ?? firstFrameLength;
-
-  function recoverAudio(sticker) {
-    if (!sticker || sticker.audio) return sticker;
-
-    const original = sticker.stanzaId ? resolveOriginal?.(sticker.stanzaId) : null;
-
-    if (!original) return sticker;
-
-    const full = extractSticker(original);
-
-    if (!full?.audio) return sticker;
-
-    return { ...sticker, audio: full.audio, sound: true };
-  }
 
   async function handleSound(commandCtx, sticker, { author, pack }, workDir) {
     const stickerPath = join(workDir, 'input.webp');
@@ -932,7 +977,7 @@ export function createMetaHandler({ config, deps = {}, resolveOriginal } = {}) {
   return async function handle(commandCtx, { author, pack }) {
     let sticker = extractSticker(commandCtx.message);
 
-    sticker = recoverAudio(sticker);
+    sticker = recoverStickerAudio(sticker, resolveOriginal);
 
     commandCtx.logger?.debug?.(
       `[sticker] meta som=${sticker?.sound === true} estrutura=${JSON.stringify(
@@ -973,6 +1018,171 @@ export function createMetaHandler({ config, deps = {}, resolveOriginal } = {}) {
         quote: commandCtx.message,
         isAnimated: result.isAnimated === true,
       });
+    } finally {
+      await rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+  };
+}
+
+/**
+ * Handler for `toimg` and `tomp4`. `toimg` renders the first frame as PNG;
+ * `tomp4` renders animated stickers as MP4 (with audio when present). ffmpeg
+ * cannot decode animated WebP, so ImageMagick is used for that case. A static
+ * sound sticker is sent as an image plus its audio, since a still video cannot
+ * carry the sound.
+ */
+export function createExportHandler({ config, deps = {}, resolveOriginal } = {}) {
+  const download = deps.downloadMediaToFile ?? downloadMediaToFile;
+  const ffmpeg = deps.runFfmpeg ?? runFfmpeg;
+  const magick = deps.runMagick ?? runMagick;
+  const probe = deps.probeMedia ?? probeMedia;
+  const ensureImageTools = deps.ensureMagick ?? ensureMagick;
+
+  async function downloadSticker(commandCtx, sticker, dest) {
+    await download({
+      whatsapp: commandCtx.whatsapp,
+      source: sticker.source,
+      dest,
+      maxBytes: config.maxMediaBytes,
+    });
+  }
+
+  async function downloadAudio(commandCtx, audio, dest) {
+    await download({
+      whatsapp: commandCtx.whatsapp,
+      source: { audioMessage: audio },
+      dest,
+      maxBytes: config.maxMediaBytes,
+    });
+  }
+
+  async function sendFirstFrameImage(commandCtx, { webpPath, pngPath, animated }) {
+    if (animated) {
+      await ensureImageTools({ magickPath: config.magickPath });
+      await magick(config.magickPath, [`${webpPath}[0]`, pngPath], 20_000);
+    } else {
+      await ffmpeg(
+        config.ffmpegPath,
+        ['-i', webpPath, '-frames:v', '1', '-c:v', 'png', pngPath],
+        15_000,
+      );
+    }
+
+    const png = await readFile(pngPath);
+    const info = await probe({ file: pngPath, ffprobePath: config.ffprobePath });
+
+    await commandCtx.whatsapp.sendImage(commandCtx.chat.jid, png, {
+      mimetype: 'image/png',
+      width: info.width || 512,
+      height: info.height || 512,
+      quote: commandCtx.message,
+    });
+  }
+
+  async function sendAudio(commandCtx, audio, workDir) {
+    const audioPath = join(workDir, 'audio.ogg');
+
+    await downloadAudio(commandCtx, audio, audioPath);
+
+    const buffer = await readFile(audioPath);
+
+    await commandCtx.whatsapp.sendAudio(commandCtx.chat.jid, buffer, {
+      mimetype: 'audio/ogg; codecs=opus',
+      ptt: false,
+      seconds: Math.max(1, Math.round(Number(audio?.seconds) || 0)),
+      quote: commandCtx.message,
+    });
+  }
+
+  async function sendVideo(commandCtx, { webpPath, audio, workDir }) {
+    await ensureImageTools({ magickPath: config.magickPath });
+
+    const gifPath = join(workDir, 'anim.gif');
+
+    // Video has no alpha channel; flatten transparent areas onto white.
+    await magick(
+      config.magickPath,
+      [webpPath, '-background', 'white', '-alpha', 'remove', '-alpha', 'off', gifPath],
+      30_000,
+    );
+
+    const mp4Path = join(workDir, 'out.mp4');
+    const args = ['-i', gifPath];
+
+    if (audio) {
+      const audioPath = join(workDir, 'audio.ogg');
+
+      await downloadAudio(commandCtx, audio, audioPath);
+      args.push('-i', audioPath);
+    }
+
+    args.push('-c:v', 'libx264', '-pix_fmt', 'yuv420p');
+
+    if (audio) args.push('-c:a', 'aac', '-b:a', '96k', '-shortest');
+
+    args.push('-movflags', '+faststart', mp4Path);
+
+    await ffmpeg(config.ffmpegPath, args, 30_000);
+
+    const mp4 = await readFile(mp4Path);
+    const info = await probe({ file: mp4Path, ffprobePath: config.ffprobePath });
+
+    await commandCtx.whatsapp.sendVideo(commandCtx.chat.jid, mp4, {
+      mimetype: 'video/mp4',
+      width: info.width || 512,
+      height: info.height || 512,
+      seconds: Math.max(1, Math.round(info.durationSec || 0)),
+      quote: commandCtx.message,
+    });
+  }
+
+  return async function handle(commandCtx, target) {
+    let sticker = extractSticker(commandCtx.message);
+
+    sticker = recoverStickerAudio(sticker, resolveOriginal);
+
+    if (!sticker) {
+      await commandCtx.reply('⚠️ Responda a uma figurinha com o comando.');
+      return;
+    }
+
+    const workDir = await mkdtemp(join(tmpdir(), 'yui-sticker-'));
+
+    try {
+      const webpPath = join(workDir, 'input.webp');
+
+      await downloadSticker(commandCtx, sticker, webpPath);
+
+      const animated = isAnimatedWebp(await readFile(webpPath));
+
+      if (target === 'img') {
+        await sendFirstFrameImage(commandCtx, {
+          webpPath,
+          pngPath: join(workDir, 'out.png'),
+          animated,
+        });
+        return;
+      }
+
+      if (!animated) {
+        if (!sticker.audio) {
+          await commandCtx.reply(
+            '⚠️ Essa figurinha é estática e não tem áudio. Use toimg para virar imagem.',
+          );
+          return;
+        }
+
+        // Static sound sticker: send both the image and the audio.
+        await sendFirstFrameImage(commandCtx, {
+          webpPath,
+          pngPath: join(workDir, 'out.png'),
+          animated: false,
+        });
+        await sendAudio(commandCtx, sticker.audio, workDir);
+        return;
+      }
+
+      await sendVideo(commandCtx, { webpPath, audio: sticker.audio, workDir });
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => {});
     }
@@ -1095,6 +1305,10 @@ export function friendlyError(error) {
 
   if (error instanceof UnsupportedMediaError) {
     return 'Formato não suportado. Envie uma foto ou vídeo.';
+  }
+
+  if (error instanceof ToolMissingError) {
+    return 'O ImageMagick não está instalado no servidor. Instale o ImageMagick para converter figurinhas animadas.';
   }
 
   if (error?.killed || error?.signal) {
