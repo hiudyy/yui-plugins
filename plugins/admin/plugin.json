@@ -1,0 +1,41 @@
+{
+  "id": "admin",
+  "name": "Administração",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.js",
+  "description": "Ferramentas de administração de grupos: banir, promover, rebaixar, abrir/fechar, link, nome, descrição e foto.",
+  "source": "https://github.com/hiudyy/yui-plugins#path=plugins/admin&ref=main",
+  "capabilities": [
+    "messages.read",
+    "messages.send",
+    "groups.read",
+    "groups.manage",
+    "whatsapp.raw",
+    "db"
+  ],
+  "minHostVersion": "1.0.1",
+  "timeoutMs": 10000,
+  "defaultConfig": {
+    "cooldownMs": 2000,
+    "maxNameLength": 100,
+    "maxDescriptionLength": 512
+  },
+  "configSchema": {
+    "cooldownMs": {
+      "type": "number",
+      "default": 2000,
+      "description": "Tempo de espera entre usos dos comandos, em milissegundos."
+    },
+    "maxNameLength": {
+      "type": "number",
+      "default": 100,
+      "description": "Tamanho máximo do nome do grupo aceito pelo nomegp."
+    },
+    "maxDescriptionLength": {
+      "type": "number",
+      "default": 512,
+      "description": "Tamanho máximo da descrição do grupo aceito pelo descgp."
+    }
+  }
+}
