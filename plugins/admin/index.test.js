@@ -1,55 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import adminPlugin from './index.js';
-import { findParticipant, normalizeJid, parseGroupState, resolveTarget } from './helpers.js';
+import { findParticipant, parseGroupState, resolveTarget } from './helpers.js';
 
 const GROUP = '120363000000000000@g.us';
 const ADMIN = '5511888888888@s.whatsapp.net';
 const MEMBER = '5511999999999@s.whatsapp.net';
 const BOT = '5511777777777@s.whatsapp.net';
-
-function createFakeDb() {
-  const bans = new Map();
-
-  return {
-    exec() {},
-    prepare(sql) {
-      if (sql.includes('INSERT')) {
-        return {
-          run(group, user, at) {
-            const key = `${group}|${user}`;
-
-            if (bans.has(key)) return { changes: 0 };
-
-            bans.set(key, { group_jid: group, user_jid: user, created_at: at });
-            return { changes: 1 };
-          },
-        };
-      }
-
-      if (sql.includes('DELETE')) {
-        return {
-          run(group, user) {
-            return { changes: bans.delete(`${group}|${user}`) ? 1 : 0 };
-          },
-        };
-      }
-
-      if (sql.includes('SELECT')) {
-        return {
-          all(group) {
-            return [...bans.values()].filter((row) => row.group_jid === group);
-          },
-        };
-      }
-
-      throw new Error(`SQL inesperado: ${sql}`);
-    },
-    rows() {
-      return [...bans.values()];
-    },
-  };
-}
 
 function createWhatsapp(overrides = {}) {
   const calls = {
@@ -115,7 +72,7 @@ function createWhatsapp(overrides = {}) {
   return { whatsapp, calls };
 }
 
-function createPluginCtx({ whatsapp, db = createFakeDb(), settings = { commandPrefix: '!' } }) {
+function createPluginCtx({ whatsapp, settings = { commandPrefix: '!' } }) {
   const commands = [];
   const listeners = new Map();
 
@@ -125,7 +82,7 @@ function createPluginCtx({ whatsapp, db = createFakeDb(), settings = { commandPr
     dir: '',
     logger: { debug() {}, info() {}, warn() {}, error() {} },
     config: { get: () => undefined },
-    db,
+    db: {},
     commands: { register: (definition) => commands.push(definition) },
     events: {
       on: (type, handler) => {
@@ -189,20 +146,22 @@ function findCommand(commands, name) {
 
 async function setup(overrides = {}) {
   const { whatsapp, calls } = createWhatsapp(overrides.whatsapp);
-  const db = overrides.db ?? createFakeDb();
-  const { ctx, commands, listeners } = createPluginCtx({ whatsapp, db, settings: overrides.settings });
+  const { ctx, commands, listeners } = createPluginCtx({
+    whatsapp,
+    settings: overrides.settings,
+  });
 
   await adminPlugin.setup(ctx);
 
-  return { whatsapp, calls, db, commands, listeners };
+  return { whatsapp, calls, commands, listeners };
 }
 
-test('registra os nove comandos de administração', async () => {
+test('registra os oito comandos de administração', async () => {
   const { commands } = await setup();
 
   assert.deepEqual(
     commands.map((entry) => entry.name),
-    ['ban', 'desban', 'promover', 'rebaixar', 'gp', 'linkgp', 'nomegp', 'descgp', 'fotogp'],
+    ['ban', 'promover', 'rebaixar', 'gp', 'linkgp', 'nomegp', 'descgp', 'fotogp'],
   );
 
   for (const command of commands) {
@@ -213,15 +172,7 @@ test('registra os nove comandos de administração', async () => {
   }
 
   assert.deepEqual(findCommand(commands, 'ban').aliases, ['banir']);
-  assert.deepEqual(findCommand(commands, 'desban').aliases, ['desbanir', 'unban']);
   assert.equal(findCommand(commands, 'gp').menu, 'adm');
-  assert.equal(findCommand(commands, 'desban').menu, 'bn');
-});
-
-test('escuta a entrada de participantes para re-remover banidos', async () => {
-  const { listeners } = await setup();
-
-  assert.equal(typeof listeners.get('group.participants.add'), 'function');
 });
 
 test('parseGroupState entende a/f e variações', () => {
@@ -262,8 +213,8 @@ test('findParticipant encontra por JID e por telefone', () => {
   assert.equal(findParticipant(metadata, '000@s.whatsapp.net'), null);
 });
 
-test('ban por menção remove e persiste o banido', async () => {
-  const { whatsapp, commands, calls, db } = await setup();
+test('ban por menção remove o membro do grupo', async () => {
+  const { whatsapp, commands, calls } = await setup();
   const replies = [];
 
   await findCommand(commands, 'ban').run(
@@ -271,47 +222,7 @@ test('ban por menção remove e persiste o banido', async () => {
   );
 
   assert.deepEqual(calls.remove, [[GROUP, [MEMBER]]]);
-  assert.equal(db.rows().length, 1);
-  assert.equal(db.rows()[0].user_jid, normalizeJid(MEMBER));
   assert.match(replies[0], /foi banido/);
-});
-
-test('banido que volta é removido novamente', async () => {
-  const { whatsapp, commands, calls, listeners } = await setup();
-
-  await findCommand(commands, 'ban').run(
-    createCommandCtx({ whatsapp, message: mentionMessage(MEMBER), replies: [] }),
-  );
-
-  await listeners.get('group.participants.add')({
-    groupJid: GROUP,
-    participants: [{ jid: MEMBER, phoneJid: MEMBER }],
-  });
-
-  assert.equal(calls.remove.length, 2);
-});
-
-test('desban remove da lista e libera a entrada', async () => {
-  const { whatsapp, commands, calls, listeners } = await setup();
-
-  await findCommand(commands, 'ban').run(
-    createCommandCtx({ whatsapp, message: mentionMessage(MEMBER), replies: [] }),
-  );
-
-  const replies = [];
-
-  await findCommand(commands, 'desban').run(
-    createCommandCtx({ whatsapp, message: mentionMessage(MEMBER), replies }),
-  );
-
-  assert.match(replies[0], /não está mais banido/);
-
-  await listeners.get('group.participants.add')({
-    groupJid: GROUP,
-    participants: [{ jid: MEMBER }],
-  });
-
-  assert.equal(calls.remove.length, 1);
 });
 
 test('ban sem alvo mostra o uso', async () => {

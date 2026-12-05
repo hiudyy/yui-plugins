@@ -10,7 +10,6 @@ import {
 
 const USAGE = Object.freeze({
   ban: 'ban <@membro|número|responder>',
-  desban: 'desban <@membro|número|responder>',
   promover: 'promover <@membro|número|responder>',
   rebaixar: 'rebaixar <@membro|número|responder>',
   gp: 'gp a|f',
@@ -106,43 +105,17 @@ async function applyParticipantAction(ctx, action, target, success) {
   }
 }
 
-function createBanHandler({ banStore, usage }) {
+function createBanHandler({ usage }) {
   return async function ban(ctx) {
-    const groupJid = await requireGroup(ctx);
-
-    if (!groupJid) return;
-
     const target = await resolveMember(ctx, 'ban', usage);
 
     if (!target) return;
-
-    banStore.add(groupJid, target);
 
     await applyParticipantAction(
       ctx,
       'remove',
       target,
       (user) => `🚫 *${user}* foi banido do grupo.`,
-    );
-  };
-}
-
-function createDesbanHandler({ banStore, usage }) {
-  return async function desban(ctx) {
-    const groupJid = await requireGroup(ctx);
-
-    if (!groupJid) return;
-
-    const target = targetOf(ctx);
-
-    if (!target) return usage(ctx, 'desban');
-
-    const removed = banStore.remove(groupJid, target);
-
-    await ctx.reply(
-      removed
-        ? `✅ *${userLabel(target)}* não está mais banido.`
-        : `ℹ️ *${userLabel(target)}* não estava banido.`,
     );
   };
 }
@@ -346,14 +319,11 @@ function createFotoHandler({ usage }) {
 }
 
 /** Builds every command handler with its dependencies injected. */
-export function createAdminHandlers({ config = {}, banStore, bot } = {}) {
-  if (!banStore) throw new TypeError('createAdminHandlers: banStore é obrigatório.');
-
+export function createAdminHandlers({ config = {}, bot } = {}) {
   const usage = createUsage(bot);
 
   return Object.freeze({
-    ban: createBanHandler({ banStore, usage }),
-    desban: createDesbanHandler({ banStore, usage }),
+    ban: createBanHandler({ usage }),
     promover: createPromoverHandler({ usage }),
     rebaixar: createRebaixarHandler({ usage }),
     gp: createGpHandler({ usage }),

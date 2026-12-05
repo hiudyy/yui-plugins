@@ -1,5 +1,4 @@
 import { createAdminHandlers } from './moderation.js';
-import { createBanStore } from './storage.js';
 
 const DEFAULT_CONFIG = Object.freeze({
   cooldownMs: 2000,
@@ -13,21 +12,10 @@ const COMMANDS = Object.freeze([
     aliases: Object.freeze(['banir']),
     handler: 'ban',
     menu: 'adm',
-    description: 'Remove e bane um membro do grupo.',
-    tutorial:
-      'Marque, responda ou digite o número de quem quer banir. O membro é removido e, se voltar, é removido de novo.',
+    description: 'Remove um membro do grupo.',
+    tutorial: 'Marque, responda ou digite o número de quem quer remover do grupo.',
     usage: '{prefix}ban <@membro|número|responder>',
     examples: Object.freeze(['{prefix}ban @5511999999999']),
-  }),
-  Object.freeze({
-    name: 'desban',
-    aliases: Object.freeze(['desbanir', 'unban']),
-    handler: 'desban',
-    menu: 'bn',
-    description: 'Remove um membro da lista de banidos.',
-    tutorial: 'Marque, responda ou digite o número de quem quer desbanir.',
-    usage: '{prefix}desban <@membro|número|responder>',
-    examples: Object.freeze(['{prefix}desban @5511999999999']),
   }),
   Object.freeze({
     name: 'promover',
@@ -120,35 +108,10 @@ function readConfig(ctx) {
   });
 }
 
-function registerBannedRejoinGuard(ctx, banStore) {
-  ctx.events.on('group.participants.add', async (data) => {
-    const groupJid = data?.groupJid;
-    const participants = Array.isArray(data?.participants) ? data.participants : [];
-
-    if (!groupJid || participants.length === 0) return;
-
-    for (const participant of participants) {
-      const jid = participant?.jid ?? participant?.phoneJid;
-      const candidates = [participant?.jid, participant?.phoneJid].filter(Boolean);
-
-      if (!jid || candidates.length === 0) continue;
-      if (!banStore.isBanned(groupJid, candidates)) continue;
-
-      try {
-        await ctx.whatsapp.groups.remove(groupJid, [jid]);
-        ctx.logger?.info?.(`[admin] banido ${jid} removido de ${groupJid}`);
-      } catch (error) {
-        ctx.logger?.warn?.(`[admin] falha ao remover banido: ${error?.message ?? error}`);
-      }
-    }
-  });
-}
-
 export default {
   async setup(ctx) {
     const config = readConfig(ctx);
-    const banStore = createBanStore({ db: ctx.db });
-    const handlers = createAdminHandlers({ config, banStore, bot: ctx.bot });
+    const handlers = createAdminHandlers({ config, bot: ctx.bot });
 
     for (const command of COMMANDS) {
       ctx.commands.register({
@@ -172,7 +135,5 @@ export default {
         },
       });
     }
-
-    registerBannedRejoinGuard(ctx, banStore);
   },
 };
