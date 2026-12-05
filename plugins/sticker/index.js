@@ -52,24 +52,23 @@ const META_COMMANDS = Object.freeze([
   Object.freeze({
     name: 'take',
     aliases: Object.freeze([]),
-    description: 'Aplica o autor e o pacote salvos na figurinha.',
+    description: 'Aplica o seu autor e pacote salvos na figurinha.',
     tutorial:
-      'Responda a uma figurinha com {prefix}take para usar o autor e o pacote salvos com {prefix}rgtake.',
+      'Responda a uma figurinha com {prefix}take para usar o autor e o pacote que você salvou com {prefix}rgtake.',
     usage: '{prefix}take',
     examples: Object.freeze(['{prefix}take']),
   }),
   Object.freeze({
     name: 'rgtake',
     aliases: Object.freeze([]),
-    description: 'Salva o autor e o pacote usados no take.',
+    description: 'Salva o seu autor e pacote para o take.',
     tutorial:
-      'Use {prefix}rgtake <autor>/<pacote> ou responda a uma figurinha com {prefix}rgtake para salvar os dados dela.',
+      'Use {prefix}rgtake <autor>/<pacote> ou responda a uma figurinha com {prefix}rgtake para salvar os seus dados de take.',
     usage: '{prefix}rgtake [<autor>/<pacote>]',
     examples: Object.freeze([
       '{prefix}rgtake Yui/Yui Stickers',
       '{prefix}rgtake (responda a uma figurinha)',
     ]),
-    permission: 'owner',
   }),
 ]);
 
@@ -102,11 +101,29 @@ function readConfig(ctx) {
   });
 }
 
-function takeIdentity(ctx) {
+function senderKey(commandCtx) {
+  const jid = commandCtx?.sender?.jid || commandCtx?.sender?.altJid;
+
+  return typeof jid === 'string' && jid !== '' ? jid : 'global';
+}
+
+/** Reads the take saved by the command sender, falling back to config defaults. */
+function readTake(ctx, commandCtx) {
+  const saved = ctx.db?.kv?.get(`take:${senderKey(commandCtx)}`);
+
+  if (saved && typeof saved === 'object' && saved.author && saved.pack) {
+    return { author: String(saved.author), pack: String(saved.pack) };
+  }
+
   return {
     author: stringConfig(ctx, 'publisher', 'Yui'),
     pack: stringConfig(ctx, 'packName', 'Yui Stickers'),
   };
+}
+
+/** Saves the take for the command sender only. */
+function writeTake(ctx, commandCtx, { author, pack }) {
+  ctx.db.kv.set(`take:${senderKey(commandCtx)}`, { author, pack });
 }
 
 /**
@@ -175,15 +192,14 @@ export function createStickerPlugin(deps = {}) {
               }
 
               if (command.name === 'take') {
-                await metaHandler(commandCtx, takeIdentity(ctx));
+                await metaHandler(commandCtx, readTake(ctx, commandCtx));
                 return;
               }
 
               const parsed = parseRenameArgs(commandCtx.rawArgs ?? '');
 
               if (parsed) {
-                ctx.config.set('publisher', parsed.author);
-                ctx.config.set('packName', parsed.pack);
+                writeTake(ctx, commandCtx, parsed);
                 await commandCtx.reply(
                   `✅ Take salvo: *${parsed.pack}* por *${parsed.author}*.`,
                 );
@@ -193,8 +209,7 @@ export function createStickerPlugin(deps = {}) {
               const result = await saveTake(commandCtx);
 
               if (result.ok) {
-                ctx.config.set('publisher', result.author);
-                ctx.config.set('packName', result.pack);
+                writeTake(ctx, commandCtx, { author: result.author, pack: result.pack });
                 await commandCtx.reply(
                   `✅ Take salvo: *${result.pack}* por *${result.author}*.`,
                 );
@@ -202,7 +217,7 @@ export function createStickerPlugin(deps = {}) {
               }
 
               if (result.reason === 'no-sticker') {
-                const current = takeIdentity(ctx);
+                const current = readTake(ctx, commandCtx);
 
                 await commandCtx.reply(
                   `🔖 Take atual: *${current.pack}* por *${current.author}*.\n` +

@@ -117,6 +117,21 @@ function createCtx() {
     },
   };
   const store = new Map(Object.entries(CONFIG));
+  const kvStore = new Map();
+  const db = {
+    kv: {
+      get: (key, fallback) => (kvStore.has(key) ? kvStore.get(key) : fallback),
+      set: (key, value) => {
+        kvStore.set(key, value);
+        return value;
+      },
+      delete: (key) => kvStore.delete(key),
+      list: (prefix = '') =>
+        [...kvStore.entries()]
+          .filter(([key]) => key.startsWith(prefix))
+          .map(([key, value]) => ({ key, value })),
+    },
+  };
   const ctx = {
     config: {
       get: (key) => store.get(key),
@@ -125,12 +140,13 @@ function createCtx() {
         return value;
       },
     },
+    db,
     commands: { register: (definition) => registered.push(definition) },
     logger: { error: (message) => errors.push(message) },
     whatsapp,
   };
 
-  return { ctx, whatsapp, registered, sentStickers, rawSends, uploads, errors, store };
+  return { ctx, whatsapp, registered, sentStickers, rawSends, uploads, errors, store, kvStore, db };
 }
 
 function createCommandCtx({
@@ -139,10 +155,12 @@ function createCommandCtx({
   chatJid = '123@s.whatsapp.net',
   reply,
   rawArgs = '',
+  sender,
 }) {
   return {
     message,
     chat: { jid: chatJid },
+    sender: sender ?? { jid: chatJid },
     whatsapp,
     reply: reply ?? (async () => {}),
     rawArgs,
@@ -383,7 +401,7 @@ test('plugin registra os comandos de conversão, rename e take', async () => {
   assert.equal(registered[3].cooldownMs, 1000);
   assert.equal(registered[3].scope, 'both');
   assert.equal(registered[3].permission, 'everyone');
-  assert.equal(registered[5].permission, 'owner');
+  assert.equal(registered[5].permission, 'everyone');
 });
 
 test('comando sem mídia responde com instrução', async () => {
@@ -781,8 +799,8 @@ test('rename sem argumentos mostra o uso', async () => {
   assert.match(replies[0], /rename <autor>\/<pacote>/);
 });
 
-test('comando take usa o autor e pacote salvos', async () => {
-  const { ctx, whatsapp, registered, sentStickers } = createCtx();
+test('take usa o take salvo do remetente', async () => {
+  const { ctx, whatsapp, registered, sentStickers, kvStore } = createCtx();
   const plugin = createStickerPlugin({
     downloadMediaToFile: async ({ dest }) => {
       await writeFile(dest, Buffer.from('webp'));
@@ -790,6 +808,33 @@ test('comando take usa o autor e pacote salvos', async () => {
     applyStickerMeta: (buffer, { author, pack }) => ({
       buffer: Buffer.from(`${author}|${pack}`),
       isAnimated: true,
+    }),
+  });
+
+  await plugin.setup(ctx);
+  kvStore.set('take:123@s.whatsapp.net', { author: 'User A', pack: 'Pack A' });
+
+  await registered[4].run(
+    createCommandCtx({
+      message: { message: { stickerMessage: { mimetype: 'image/webp' } } },
+      whatsapp,
+    }),
+  );
+
+  assert.equal(sentStickers.length, 1);
+  assert.equal(sentStickers[0].buffer.toString(), 'User A|Pack A');
+  assert.equal(sentStickers[0].options.isAnimated, true);
+});
+
+test('take usa o padrão do config quando o remetente não salvou nada', async () => {
+  const { ctx, whatsapp, registered, sentStickers } = createCtx();
+  const plugin = createStickerPlugin({
+    downloadMediaToFile: async ({ dest }) => {
+      await writeFile(dest, Buffer.from('webp'));
+    },
+    applyStickerMeta: (buffer, { author, pack }) => ({
+      buffer: Buffer.from(`${author}|${pack}`),
+      isAnimated: false,
     }),
   });
 
@@ -804,7 +849,6 @@ test('comando take usa o autor e pacote salvos', async () => {
 
   assert.equal(sentStickers.length, 1);
   assert.equal(sentStickers[0].buffer.toString(), 'Yui|Yui Stickers');
-  assert.equal(sentStickers[0].options.isAnimated, true);
 });
 
 test('take recusa figurinha com áudio', async () => {
@@ -833,8 +877,8 @@ test('take recusa figurinha com áudio', async () => {
   assert.match(replies[0], /áudio/);
 });
 
-test('rgtake com argumentos salva o take', async () => {
-  const { ctx, whatsapp, registered, store } = createCtx();
+test('rgtake com argumentos salva o take do remetente', async () => {
+  const { ctx, whatsapp, registered, kvStore } = createCtx();
   const replies = [];
 
   await createStickerPlugin().setup(ctx);
@@ -848,8 +892,10 @@ test('rgtake com argumentos salva o take', async () => {
     }),
   );
 
-  assert.equal(store.get('publisher'), 'Novo Autor');
-  assert.equal(store.get('packName'), 'Novo Pacote');
+  assert.deepEqual(kvStore.get('take:123@s.whatsapp.net'), {
+    author: 'Novo Autor',
+    pack: 'Novo Pacote',
+  });
   assert.match(replies[0], /Take salvo/);
 });
 
@@ -871,7 +917,7 @@ test('rgtake sem argumentos mostra o take atual', async () => {
 });
 
 test('rgtake lê autor e pacote da figurinha respondida', async () => {
-  const { ctx, whatsapp, registered, store } = createCtx();
+  const { ctx, whatsapp, registered, kvStore } = createCtx();
   const replies = [];
   const plugin = createStickerPlugin({
     downloadMediaToFile: async () => {},
@@ -902,7 +948,45 @@ test('rgtake lê autor e pacote da figurinha respondida', async () => {
     }),
   );
 
-  assert.equal(store.get('packName'), 'Pack X');
-  assert.equal(store.get('publisher'), 'Autor Y');
+  assert.deepEqual(kvStore.get('take:123@s.whatsapp.net'), {
+    author: 'Autor Y',
+    pack: 'Pack X',
+  });
   assert.match(replies[0], /Take salvo/);
+});
+
+test('rgtake é por usuário: takes de remetentes diferentes não se misturam', async () => {
+  const { ctx, whatsapp, registered, kvStore } = createCtx();
+  const replies = [];
+
+  await createStickerPlugin().setup(ctx);
+
+  await registered[5].run(
+    createCommandCtx({
+      message: { message: {} },
+      whatsapp,
+      sender: { jid: 'alice@s.whatsapp.net' },
+      rawArgs: 'Alice/Alice Pack',
+      reply: async (text) => replies.push(text),
+    }),
+  );
+
+  await registered[5].run(
+    createCommandCtx({
+      message: { message: {} },
+      whatsapp,
+      sender: { jid: 'bob@s.whatsapp.net' },
+      rawArgs: 'Bob/Bob Pack',
+      reply: async (text) => replies.push(text),
+    }),
+  );
+
+  assert.deepEqual(kvStore.get('take:alice@s.whatsapp.net'), {
+    author: 'Alice',
+    pack: 'Alice Pack',
+  });
+  assert.deepEqual(kvStore.get('take:bob@s.whatsapp.net'), {
+    author: 'Bob',
+    pack: 'Bob Pack',
+  });
 });
