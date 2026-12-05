@@ -2,9 +2,15 @@ import {
   createMetaHandler,
   createStickerHandler,
   createTakeSaveHandler,
+  extractSticker,
   friendlyError,
   parseRenameArgs,
 } from './media.js';
+
+// Only sound stickers need their original message kept so a quoted `take`/
+// `rename` can recover the audio WhatsApp drops from quotedMessage. The cache
+// holds just the message metadata (no media bytes) for a small recent window.
+const SOUND_STICKER_CACHE_SIZE = 100;
 
 const CONVERT_COMMANDS = Object.freeze([
   Object.freeze({
@@ -137,18 +143,24 @@ export function createStickerPlugin(deps = {}) {
       const handler = createStickerHandler({ config, deps });
 
       // WhatsApp drops audioMessage from quotedMessage, so a quoted sound
-      // sticker arrives without its audio. Keep recent incoming messages and
-      // recover the original (with audio) by the quoted stanzaId.
+      // sticker arrives without its audio. Keep recent sound stickers (message
+      // metadata only, no bytes) and recover the original by the stanzaId.
       const recent = new Map();
       const remember = (event) => {
         const id = event?.key?.id;
 
         if (!id) return;
 
-        recent.delete(id);
-        recent.set(id, event);
+        const sticker = extractSticker(event);
 
-        if (recent.size > 200) recent.delete(recent.keys().next().value);
+        if (!sticker || sticker.fromQuote || !sticker.audio) return;
+
+        recent.delete(id);
+        recent.set(id, { message: event.message });
+
+        if (recent.size > SOUND_STICKER_CACHE_SIZE) {
+          recent.delete(recent.keys().next().value);
+        }
       };
       const resolveOriginal = (id) => (id ? recent.get(id) ?? null : null);
 
