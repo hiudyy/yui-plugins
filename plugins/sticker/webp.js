@@ -99,6 +99,17 @@ export function inferDimensions(chunks) {
   return { width: 512, height: 512 };
 }
 
+/** True when the buffer is a RIFF/WEBP container. */
+export function isWebp(buffer) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+
+  return (
+    buf.length >= RIFF_HEADER_SIZE &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  );
+}
+
 /** True when the WebP carries the ANIM + ANMF chunks. */
 export function isAnimatedWebp(buffer) {
   const chunks = readChunks(buffer);
@@ -162,11 +173,56 @@ export function parseExif(buffer) {
     const offset = payload.readUInt32BE(18);
 
     if (offset + length <= payload.length) {
-      return JSON.parse(payload.subarray(offset, offset + length).toString('utf8'));
+      try {
+        return JSON.parse(payload.subarray(offset, offset + length).toString('utf8'));
+      } catch {
+        // Falls through to the heuristic below for unusual TIFF layouts.
+      }
+    }
+  }
+
+  const start = payload.indexOf(0x7b);
+
+  if (start >= 0) {
+    try {
+      const text = payload.subarray(start).toString('utf8').replace(/\0+$/g, '').trim();
+
+      return JSON.parse(text);
+    } catch {
+      return null;
     }
   }
 
   return null;
+}
+
+/**
+ * Rewrites the pack name/publisher in the WhatsApp EXIF, preserving the
+ * other metadata (pack id, emojis, sound hash) when present.
+ */
+export function renameExif(buffer, { packName, publisher, emojis } = {}) {
+  const meta = parseExif(buffer) ?? {};
+  const next = { ...meta };
+
+  if (typeof packName === 'string' && packName.trim() !== '') {
+    next['sticker-pack-name'] = packName.trim().slice(0, 128);
+  }
+
+  if (typeof publisher === 'string' && publisher.trim() !== '') {
+    next['sticker-pack-publisher'] = publisher.trim().slice(0, 128);
+  }
+
+  if (!next['sticker-pack-id']) next['sticker-pack-id'] = randomUUID();
+
+  if (
+    Array.isArray(emojis) &&
+    emojis.length > 0 &&
+    (!Array.isArray(next.emojis) || next.emojis.length === 0)
+  ) {
+    next.emojis = emojis;
+  }
+
+  return injectExif(buffer, next);
 }
 
 function rebuildRiff(chunks) {

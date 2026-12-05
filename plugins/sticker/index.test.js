@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createStickerPlugin } from './index.js';
 import {
+  applyStickerMeta,
   buildAudioArgs,
   buildAudioStickerMessage,
   buildImageArgs,
   buildVideoArgs,
   extractMedia,
+  extractSticker,
   friendlyError,
   FfmpegMissingError,
   MediaTooLargeError,
   parseEmojis,
+  parseRenameArgs,
   videoPresets,
 } from './media.js';
 import {
@@ -20,6 +24,7 @@ import {
   makeChunk,
   parseExif,
   readChunks,
+  renameExif,
 } from './webp.js';
 
 const CONFIG = Object.freeze({
@@ -111,22 +116,36 @@ function createCtx() {
       },
     },
   };
+  const store = new Map(Object.entries(CONFIG));
   const ctx = {
-    config: { get: (key) => CONFIG[key] },
+    config: {
+      get: (key) => store.get(key),
+      set: (key, value) => {
+        store.set(key, value);
+        return value;
+      },
+    },
     commands: { register: (definition) => registered.push(definition) },
     logger: { error: (message) => errors.push(message) },
     whatsapp,
   };
 
-  return { ctx, whatsapp, registered, sentStickers, rawSends, uploads, errors };
+  return { ctx, whatsapp, registered, sentStickers, rawSends, uploads, errors, store };
 }
 
-function createCommandCtx({ message, whatsapp, chatJid = '123@s.whatsapp.net', reply }) {
+function createCommandCtx({
+  message,
+  whatsapp,
+  chatJid = '123@s.whatsapp.net',
+  reply,
+  rawArgs = '',
+}) {
   return {
     message,
     chat: { jid: chatJid },
     whatsapp,
     reply: reply ?? (async () => {}),
+    rawArgs,
   };
 }
 
@@ -342,19 +361,29 @@ test('firstFrameLength devolve o fim do primeiro ANMF', () => {
   assert.equal(firstFrameLength(webp), expected);
 });
 
-test('plugin registra os três comandos e aliases', async () => {
+test('plugin registra os comandos de conversão, rename e take', async () => {
   const { ctx, registered } = createCtx();
 
   await createStickerPlugin().setup(ctx);
 
-  assert.equal(registered.length, 3);
-  assert.deepEqual(registered.map((entry) => entry.name), ['sticker', 'sticker2', 'sticker3']);
+  assert.equal(registered.length, 6);
+  assert.deepEqual(registered.map((entry) => entry.name), [
+    'sticker',
+    'sticker2',
+    'sticker3',
+    'rename',
+    'take',
+    'rgtake',
+  ]);
   assert.deepEqual(registered[0].aliases, ['s', 'f']);
   assert.deepEqual(registered[1].aliases, ['s2', 'f2']);
   assert.deepEqual(registered[2].aliases, ['s3', 'f3', 'sa', 'saudio']);
-  assert.equal(registered[0].menu, 'fig');
-  assert.equal(registered[0].cooldownMs, 1000);
-  assert.equal(registered[0].scope, 'both');
+  assert.deepEqual(registered[3].aliases, ['renomear']);
+  assert.equal(registered[3].menu, 'fig');
+  assert.equal(registered[3].cooldownMs, 1000);
+  assert.equal(registered[3].scope, 'both');
+  assert.equal(registered[3].permission, 'everyone');
+  assert.equal(registered[5].permission, 'owner');
 });
 
 test('comando sem mídia responde com instrução', async () => {
@@ -571,4 +600,309 @@ test('erro de tamanho vira resposta clara', async () => {
 
 test('friendlyError cobre erro desconhecido', () => {
   assert.match(friendlyError(new Error('x')), /Não consegui/);
+});
+
+test('parseRenameArgs aceita barra e espaços', () => {
+  assert.deepEqual(parseRenameArgs('Yui/Yui Stickers'), {
+    author: 'Yui',
+    pack: 'Yui Stickers',
+  });
+  assert.deepEqual(parseRenameArgs('Yui Yui Stickers'), {
+    author: 'Yui',
+    pack: 'Yui Stickers',
+  });
+  assert.equal(parseRenameArgs(''), null);
+  assert.equal(parseRenameArgs('Yui'), null);
+  assert.equal(parseRenameArgs('/Pacote'), null);
+});
+
+test('extractSticker encontra figurinha direta, citada, view-once e documento', () => {
+  const direct = extractSticker({
+    message: { stickerMessage: { mimetype: 'image/webp' } },
+  });
+
+  assert.equal(direct.fromQuote, false);
+  assert.equal(direct.sound, false);
+
+  const quoted = extractSticker({
+    message: {
+      extendedTextMessage: {
+        text: '!take',
+        contextInfo: {
+          quotedMessage: {
+            viewOnceMessageV2: {
+              message: { stickerMessage: { mimetype: 'image/webp' } },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  assert.equal(quoted.fromQuote, true);
+  assert.ok(quoted.source.stickerMessage);
+
+  const document = extractSticker({
+    message: { documentMessage: { mimetype: 'image/webp', fileName: 'x.webp' } },
+  });
+
+  assert.ok(document);
+  assert.equal(document.sound, false);
+});
+
+test('extractSticker detecta figurinha com áudio', () => {
+  const sticker = extractSticker({
+    message: {
+      audioStickerMessage: {
+        message: {
+          stickerMessage: { audioMessage: { mimetype: 'audio/ogg; codecs=opus' } },
+        },
+      },
+    },
+  });
+
+  assert.equal(sticker.sound, true);
+});
+
+test('renameExif troca autor/pacote e preserva o restante', () => {
+  const webp = riff([
+    makeChunk('VP8X', vp8xPayload()),
+    makeChunk('VP8L', Buffer.from([0x2f, 0xff, 0xff, 0xff, 0xff])),
+    makeChunk(
+      'EXIF',
+      buildExif({
+        'sticker-pack-id': 'id-1',
+        'sticker-pack-name': 'Antigo',
+        'sticker-pack-publisher': 'Autor Antigo',
+        emojis: ['✨'],
+      }),
+    ),
+  ]);
+  const out = renameExif(webp, {
+    packName: 'Novo',
+    publisher: 'Autor Novo',
+    emojis: ['🔊'],
+  });
+  const meta = parseExif(out);
+
+  assert.equal(meta['sticker-pack-id'], 'id-1');
+  assert.equal(meta['sticker-pack-name'], 'Novo');
+  assert.equal(meta['sticker-pack-publisher'], 'Autor Novo');
+  assert.deepEqual(meta.emojis, ['✨']);
+});
+
+test('parseExif encontra JSON em EXIF fora do padrão WA', () => {
+  const webp = riff([
+    makeChunk('VP8X', vp8xPayload()),
+    makeChunk('VP8L', Buffer.from([0x2f, 0xff, 0xff, 0xff, 0xff])),
+    makeChunk(
+      'EXIF',
+      Buffer.from('lixo{"sticker-pack-name":"Pack X"}'),
+    ),
+  ]);
+
+  assert.equal(parseExif(webp)['sticker-pack-name'], 'Pack X');
+});
+
+test('applyStickerMeta renomeia WebP e rejeita buffer inválido', () => {
+  const webp = riff([
+    makeChunk('VP8X', vp8xPayload()),
+    makeChunk('VP8L', Buffer.from([0x2f, 0xff, 0xff, 0xff, 0xff])),
+  ]);
+  const result = applyStickerMeta(webp, {
+    author: 'Yui',
+    pack: 'Pacote',
+    config: CONFIG,
+  });
+
+  assert.equal(result.isAnimated, false);
+  assert.equal(parseExif(result.buffer)['sticker-pack-name'], 'Pacote');
+
+  assert.throws(
+    () => applyStickerMeta(Buffer.from('nope'), {
+      author: 'Yui',
+      pack: 'Pacote',
+      config: CONFIG,
+    }),
+    /WebP/,
+  );
+});
+
+test('comando rename envia a figurinha com autor e pacote novos', async () => {
+  const { ctx, whatsapp, registered, sentStickers } = createCtx();
+  const plugin = createStickerPlugin({
+    downloadMediaToFile: async ({ dest }) => {
+      await writeFile(dest, Buffer.from('webp'));
+    },
+    applyStickerMeta: (buffer, { author, pack }) => ({
+      buffer: Buffer.from(`${author}|${pack}`),
+      isAnimated: false,
+    }),
+  });
+
+  await plugin.setup(ctx);
+
+  const event = {
+    message: {
+      extendedTextMessage: {
+        text: '!rename',
+        contextInfo: {
+          quotedMessage: { stickerMessage: { mimetype: 'image/webp' } },
+        },
+      },
+    },
+  };
+
+  await registered[3].run(
+    createCommandCtx({ message: event, whatsapp, rawArgs: 'Yui/Meu Pacote' }),
+  );
+
+  assert.equal(sentStickers.length, 1);
+  assert.equal(sentStickers[0].buffer.toString(), 'Yui|Meu Pacote');
+  assert.equal(sentStickers[0].options.isAnimated, false);
+  assert.equal(sentStickers[0].options.quote, event);
+});
+
+test('rename sem argumentos mostra o uso', async () => {
+  const { ctx, whatsapp, registered } = createCtx();
+  const replies = [];
+
+  await createStickerPlugin().setup(ctx);
+
+  await registered[3].run(
+    createCommandCtx({
+      message: { message: {} },
+      whatsapp,
+      reply: async (text) => replies.push(text),
+    }),
+  );
+
+  assert.equal(replies.length, 1);
+  assert.match(replies[0], /rename <autor>\/<pacote>/);
+});
+
+test('comando take usa o autor e pacote salvos', async () => {
+  const { ctx, whatsapp, registered, sentStickers } = createCtx();
+  const plugin = createStickerPlugin({
+    downloadMediaToFile: async ({ dest }) => {
+      await writeFile(dest, Buffer.from('webp'));
+    },
+    applyStickerMeta: (buffer, { author, pack }) => ({
+      buffer: Buffer.from(`${author}|${pack}`),
+      isAnimated: true,
+    }),
+  });
+
+  await plugin.setup(ctx);
+
+  await registered[4].run(
+    createCommandCtx({
+      message: { message: { stickerMessage: { mimetype: 'image/webp' } } },
+      whatsapp,
+    }),
+  );
+
+  assert.equal(sentStickers.length, 1);
+  assert.equal(sentStickers[0].buffer.toString(), 'Yui|Yui Stickers');
+  assert.equal(sentStickers[0].options.isAnimated, true);
+});
+
+test('take recusa figurinha com áudio', async () => {
+  const { ctx, whatsapp, registered, sentStickers } = createCtx();
+  const replies = [];
+
+  await createStickerPlugin().setup(ctx);
+
+  await registered[4].run(
+    createCommandCtx({
+      message: {
+        message: {
+          audioStickerMessage: {
+            message: {
+              stickerMessage: { audioMessage: { mimetype: 'audio/ogg' } },
+            },
+          },
+        },
+      },
+      whatsapp,
+      reply: async (text) => replies.push(text),
+    }),
+  );
+
+  assert.equal(sentStickers.length, 0);
+  assert.match(replies[0], /áudio/);
+});
+
+test('rgtake com argumentos salva o take', async () => {
+  const { ctx, whatsapp, registered, store } = createCtx();
+  const replies = [];
+
+  await createStickerPlugin().setup(ctx);
+
+  await registered[5].run(
+    createCommandCtx({
+      message: { message: {} },
+      whatsapp,
+      rawArgs: 'Novo Autor/Novo Pacote',
+      reply: async (text) => replies.push(text),
+    }),
+  );
+
+  assert.equal(store.get('publisher'), 'Novo Autor');
+  assert.equal(store.get('packName'), 'Novo Pacote');
+  assert.match(replies[0], /Take salvo/);
+});
+
+test('rgtake sem argumentos mostra o take atual', async () => {
+  const { ctx, whatsapp, registered } = createCtx();
+  const replies = [];
+
+  await createStickerPlugin().setup(ctx);
+
+  await registered[5].run(
+    createCommandCtx({
+      message: { message: {} },
+      whatsapp,
+      reply: async (text) => replies.push(text),
+    }),
+  );
+
+  assert.match(replies[0], /Take atual: \*Yui Stickers\* por \*Yui\*/);
+});
+
+test('rgtake lê autor e pacote da figurinha respondida', async () => {
+  const { ctx, whatsapp, registered, store } = createCtx();
+  const replies = [];
+  const plugin = createStickerPlugin({
+    downloadMediaToFile: async () => {},
+    readStickerMeta: async () => ({
+      'sticker-pack-name': 'Pack X',
+      'sticker-pack-publisher': 'Autor Y',
+    }),
+  });
+
+  await plugin.setup(ctx);
+
+  const event = {
+    message: {
+      extendedTextMessage: {
+        text: '!rgtake',
+        contextInfo: {
+          quotedMessage: { stickerMessage: { mimetype: 'image/webp' } },
+        },
+      },
+    },
+  };
+
+  await registered[5].run(
+    createCommandCtx({
+      message: event,
+      whatsapp,
+      reply: async (text) => replies.push(text),
+    }),
+  );
+
+  assert.equal(store.get('packName'), 'Pack X');
+  assert.equal(store.get('publisher'), 'Autor Y');
+  assert.match(replies[0], /Take salvo/);
 });

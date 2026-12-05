@@ -1,15 +1,16 @@
 {
   "id": "sticker",
   "name": "Figurinhas",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "apiVersion": 1,
   "entry": "index.js",
-  "description": "Converte fotos e vídeos em figurinhas 512×512, com áudio opcional.",
+  "description": "Converte fotos e vídeos em figurinhas 512×512 e renomeia autor/pacote.",
   "source": "https://github.com/hiudyy/yui-plugins#path=plugins/sticker&ref=main",
   "capabilities": [
     "messages.read",
     "messages.send",
-    "whatsapp.raw"
+    "whatsapp.raw",
+    "config"
   ],
   "minHostVersion": "1.0.1",
   "timeoutMs": 60000,
@@ -70,12 +71,12 @@
     "packName": {
       "type": "string",
       "default": "Yui Stickers",
-      "description": "Nome do pacote gravado no EXIF da figurinha com áudio."
+      "description": "Nome do pacote usado nas figurinhas com áudio e no take."
     },
     "publisher": {
       "type": "string",
       "default": "Yui",
-      "description": "Autor do pacote gravado no EXIF da figurinha com áudio."
+      "description": "Autor usado nas figurinhas com áudio e no take."
     },
     "emojis": {
       "type": "string",

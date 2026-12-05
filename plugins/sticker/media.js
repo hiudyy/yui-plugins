@@ -8,6 +8,10 @@ import {
   buildSoundStickerMeta,
   firstFrameLength,
   injectExif,
+  isAnimatedWebp,
+  isWebp,
+  parseExif,
+  renameExif,
 } from './webp.js';
 
 const execFileAsync = promisify(execFile);
@@ -22,6 +26,7 @@ const WRAPPER_FIELDS = [
   'groupMentionedMessage',
   'groupStatusMessage',
   'groupStatusMessageV2',
+  'audioStickerMessage',
 ];
 
 const CONTEXT_FIELDS = [
@@ -161,6 +166,84 @@ export function extractMedia(event) {
   if (!fromQuote) return null;
 
   return { ...fromQuote, source: quotedInner, fromQuote: true };
+}
+
+function stickerFromInner(inner) {
+  if (!inner) return null;
+
+  if (inner.stickerMessage) {
+    return {
+      node: inner.stickerMessage,
+      source: inner,
+      sound: Boolean(inner.stickerMessage.audioMessage),
+    };
+  }
+
+  const document = inner.documentMessage;
+
+  if (
+    document &&
+    (document.mimetype === 'image/webp' || /\.webp$/i.test(document.fileName || ''))
+  ) {
+    return { node: document, source: inner, sound: false };
+  }
+
+  return null;
+}
+
+/**
+ * Finds a sticker in the command message itself or in its quoted message.
+ * Sound stickers are detected so the meta commands can refuse them clearly.
+ */
+export function extractSticker(event) {
+  const message = event?.message;
+
+  if (!message) return null;
+
+  const inner = unwrapMessage(message);
+  const direct = stickerFromInner(inner);
+
+  if (direct) {
+    return { ...direct, fromQuote: false };
+  }
+
+  const quoted = getContextInfo(message)?.quotedMessage;
+
+  if (!quoted) return null;
+
+  const quotedInner = unwrapMessage(quoted);
+  const fromQuote = stickerFromInner(quotedInner);
+
+  if (!fromQuote) return null;
+
+  return { ...fromQuote, source: quotedInner, fromQuote: true };
+}
+
+/**
+ * Parses `rename autor/pacote` and `rename autor pacote`.
+ * Returns null when either part is missing.
+ */
+export function parseRenameArgs(rawArgs) {
+  const text = String(rawArgs ?? '').trim();
+
+  if (text === '') return null;
+
+  let author;
+  let pack;
+
+  if (text.includes('/')) {
+    const index = text.indexOf('/');
+    author = text.slice(0, index).trim();
+    pack = text.slice(index + 1).trim();
+  } else {
+    const parts = text.split(/\s+/);
+    author = parts.shift() ?? '';
+    pack = parts.join(' ').trim();
+  }
+
+  if (author === '' || pack === '') return null;
+
+  return { author: author.slice(0, 128), pack: pack.slice(0, 128) };
 }
 
 /** Parses the comma-separated emoji config. */
@@ -695,6 +778,114 @@ export async function sendSoundSticker({ whatsapp, chatJid, message, config, res
   });
 
   await raw.message.send(chatJid, rawMessage, { quote: message });
+}
+
+/** Applies a new pack name/author to a sticker WebP. */
+export function applyStickerMeta(buffer, { author, pack, config }) {
+  if (!isWebp(buffer)) {
+    throw new UnsupportedMediaError('Isso não é uma figurinha WebP.');
+  }
+
+  const animated = isAnimatedWebp(buffer);
+  const out = renameExif(buffer, {
+    packName: pack,
+    publisher: author,
+    emojis: parseEmojis(config.emojis),
+  });
+  const maxBytes = animated ? config.maxAnimatedBytes : config.maxStaticBytes;
+
+  if (out.length > maxBytes) {
+    throw new MediaTooLargeError(
+      `Figurinha muito grande após renomear (${out.length} bytes; limite ${maxBytes}).`,
+    );
+  }
+
+  return { buffer: out, isAnimated: animated };
+}
+
+/** Handler for `rename` and `take`: downloads the sticker and re-sends it. */
+export function createMetaHandler({ config, deps = {} }) {
+  const download = deps.downloadMediaToFile ?? downloadMediaToFile;
+  const apply = deps.applyStickerMeta ?? applyStickerMeta;
+
+  return async function handle(commandCtx, { author, pack }) {
+    const sticker = extractSticker(commandCtx.message);
+
+    if (!sticker) {
+      await commandCtx.reply('⚠️ Responda a uma figurinha com o comando.');
+      return;
+    }
+
+    if (sticker.sound) {
+      await commandCtx.reply('⚠️ Figurinha com áudio ainda não é suportada nesses comandos.');
+      return;
+    }
+
+    const workDir = await mkdtemp(join(tmpdir(), 'yui-sticker-'));
+
+    try {
+      const inputPath = join(workDir, 'input.webp');
+
+      await download({
+        whatsapp: commandCtx.whatsapp,
+        source: sticker.source,
+        dest: inputPath,
+        maxBytes: config.maxMediaBytes,
+      });
+
+      const result = apply(await readFile(inputPath), { author, pack, config });
+
+      await commandCtx.whatsapp.sendSticker(commandCtx.chat.jid, result.buffer, {
+        quote: commandCtx.message,
+        isAnimated: result.isAnimated === true,
+      });
+    } finally {
+      await rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+  };
+}
+
+/**
+ * Handler for `rgtake`: reads the replied sticker's EXIF so the identity can
+ * be saved for `take`. Returns a result object instead of replying.
+ */
+export function createTakeSaveHandler({ config, deps = {} }) {
+  const download = deps.downloadMediaToFile ?? downloadMediaToFile;
+  const readMeta = deps.readStickerMeta ?? (async (file) => parseExif(await readFile(file)));
+
+  return async function save(commandCtx) {
+    const sticker = extractSticker(commandCtx.message);
+
+    if (!sticker) return { ok: false, reason: 'no-sticker' };
+    if (sticker.sound) return { ok: false, reason: 'sound' };
+
+    const workDir = await mkdtemp(join(tmpdir(), 'yui-sticker-'));
+
+    try {
+      const inputPath = join(workDir, 'input.webp');
+
+      await download({
+        whatsapp: commandCtx.whatsapp,
+        source: sticker.source,
+        dest: inputPath,
+        maxBytes: config.maxMediaBytes,
+      });
+
+      const meta = await readMeta(inputPath);
+      const author = meta?.['sticker-pack-publisher'];
+      const pack = meta?.['sticker-pack-name'];
+
+      if (!author || !pack) return { ok: false, reason: 'no-exif' };
+
+      return {
+        ok: true,
+        author: String(author).slice(0, 128),
+        pack: String(pack).slice(0, 128),
+      };
+    } finally {
+      await rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+  };
 }
 
 /** Creates the command handler. Dependencies are injectable for tests. */

@@ -1,6 +1,12 @@
-import { createStickerHandler, friendlyError } from './media.js';
+import {
+  createMetaHandler,
+  createStickerHandler,
+  createTakeSaveHandler,
+  friendlyError,
+  parseRenameArgs,
+} from './media.js';
 
-const COMMANDS = Object.freeze([
+const CONVERT_COMMANDS = Object.freeze([
   Object.freeze({
     name: 'sticker',
     aliases: Object.freeze(['s', 'f']),
@@ -33,6 +39,40 @@ const COMMANDS = Object.freeze([
   }),
 ]);
 
+const META_COMMANDS = Object.freeze([
+  Object.freeze({
+    name: 'rename',
+    aliases: Object.freeze(['renomear']),
+    description: 'Troca o autor e o pacote da figurinha.',
+    tutorial:
+      'Responda a uma figurinha com {prefix}rename <autor>/<pacote> ou {prefix}rename <autor> <pacote>.',
+    usage: '{prefix}rename <autor>/<pacote>',
+    examples: Object.freeze(['{prefix}rename Yui/Yui Stickers']),
+  }),
+  Object.freeze({
+    name: 'take',
+    aliases: Object.freeze([]),
+    description: 'Aplica o autor e o pacote salvos na figurinha.',
+    tutorial:
+      'Responda a uma figurinha com {prefix}take para usar o autor e o pacote salvos com {prefix}rgtake.',
+    usage: '{prefix}take',
+    examples: Object.freeze(['{prefix}take']),
+  }),
+  Object.freeze({
+    name: 'rgtake',
+    aliases: Object.freeze([]),
+    description: 'Salva o autor e o pacote usados no take.',
+    tutorial:
+      'Use {prefix}rgtake <autor>/<pacote> ou responda a uma figurinha com {prefix}rgtake para salvar os dados dela.',
+    usage: '{prefix}rgtake [<autor>/<pacote>]',
+    examples: Object.freeze([
+      '{prefix}rgtake Yui/Yui Stickers',
+      '{prefix}rgtake (responda a uma figurinha)',
+    ]),
+    permission: 'owner',
+  }),
+]);
+
 function numberConfig(ctx, key, fallback, { allowZero = false } = {}) {
   const value = Number(ctx.config.get(key));
   const valid = Number.isFinite(value) && (allowZero ? value >= 0 : value > 0);
@@ -62,6 +102,13 @@ function readConfig(ctx) {
   });
 }
 
+function takeIdentity(ctx) {
+  return {
+    author: stringConfig(ctx, 'publisher', 'Yui'),
+    pack: stringConfig(ctx, 'packName', 'Yui Stickers'),
+  };
+}
+
 /**
  * Builds the sticker plugin. `deps` is injectable so tests can replace the
  * ffmpeg pipeline and the WhatsApp download/upload calls.
@@ -71,8 +118,10 @@ export function createStickerPlugin(deps = {}) {
     async setup(ctx) {
       const config = readConfig(ctx);
       const handler = createStickerHandler({ config, deps });
+      const metaHandler = createMetaHandler({ config, deps });
+      const saveTake = createTakeSaveHandler({ config, deps });
 
-      for (const command of COMMANDS) {
+      for (const command of CONVERT_COMMANDS) {
         ctx.commands.register({
           name: command.name,
           aliases: command.aliases,
@@ -87,6 +136,89 @@ export function createStickerPlugin(deps = {}) {
           async run(commandCtx) {
             try {
               await handler(commandCtx, command.mode);
+            } catch (error) {
+              ctx.logger?.error?.(
+                `[sticker] ${command.name}: ${error?.message ?? error}`,
+              );
+              await commandCtx.reply(`⚠️ ${friendlyError(error)}`);
+            }
+          },
+        });
+      }
+
+      for (const command of META_COMMANDS) {
+        ctx.commands.register({
+          name: command.name,
+          aliases: command.aliases,
+          description: command.description,
+          tutorial: command.tutorial,
+          usage: command.usage,
+          examples: command.examples,
+          menu: 'fig',
+          scope: 'both',
+          permission: command.permission ?? 'everyone',
+          cooldownMs: config.cooldownMs,
+          async run(commandCtx) {
+            try {
+              if (command.name === 'rename') {
+                const parsed = parseRenameArgs(commandCtx.rawArgs ?? '');
+
+                if (!parsed) {
+                  await commandCtx.reply(
+                    '⚠️ Use: rename <autor>/<pacote> ou rename <autor> <pacote>.',
+                  );
+                  return;
+                }
+
+                await metaHandler(commandCtx, parsed);
+                return;
+              }
+
+              if (command.name === 'take') {
+                await metaHandler(commandCtx, takeIdentity(ctx));
+                return;
+              }
+
+              const parsed = parseRenameArgs(commandCtx.rawArgs ?? '');
+
+              if (parsed) {
+                ctx.config.set('publisher', parsed.author);
+                ctx.config.set('packName', parsed.pack);
+                await commandCtx.reply(
+                  `✅ Take salvo: *${parsed.pack}* por *${parsed.author}*.`,
+                );
+                return;
+              }
+
+              const result = await saveTake(commandCtx);
+
+              if (result.ok) {
+                ctx.config.set('publisher', result.author);
+                ctx.config.set('packName', result.pack);
+                await commandCtx.reply(
+                  `✅ Take salvo: *${result.pack}* por *${result.author}*.`,
+                );
+                return;
+              }
+
+              if (result.reason === 'no-sticker') {
+                const current = takeIdentity(ctx);
+
+                await commandCtx.reply(
+                  `🔖 Take atual: *${current.pack}* por *${current.author}*.\n` +
+                    'Use: rgtake <autor>/<pacote> ou responda a uma figurinha com rgtake.',
+                );
+                return;
+              }
+
+              if (result.reason === 'sound') {
+                await commandCtx.reply(
+                  '⚠️ Figurinha com áudio ainda não é suportada nesses comandos.',
+                );
+                return;
+              }
+
+              await commandCtx.reply('⚠️ Essa figurinha não tem autor e pacote no EXIF.');
             } catch (error) {
               ctx.logger?.error?.(
                 `[sticker] ${command.name}: ${error?.message ?? error}`,
