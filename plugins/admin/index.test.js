@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import adminPlugin from './index.js';
+import { createAdminPlugin } from './index.js';
 import { findParticipant, parseGroupState, resolveTarget } from './helpers.js';
 
 const GROUP = '120363000000000000@g.us';
@@ -16,6 +16,7 @@ function createWhatsapp(overrides = {}) {
     setSubject: [],
     setDescription: [],
     setSetting: [],
+    sent: [],
     picture: null,
     downloaded: null,
   };
@@ -62,14 +63,25 @@ function createWhatsapp(overrides = {}) {
         },
       },
     },
+    send: async (jid, content, options) => {
+      calls.sent.push({ jid, content, options });
+    },
     downloadMedia: async (source) => {
       calls.downloaded = source;
       return Buffer.from('image-bytes');
     },
-    ...overrides,
   };
 
-  return { whatsapp, calls };
+  const { groups: groupOverrides, ...rest } = overrides;
+
+  return {
+    whatsapp: {
+      ...whatsapp,
+      ...rest,
+      groups: { ...whatsapp.groups, ...groupOverrides },
+    },
+    calls,
+  };
 }
 
 function createPluginCtx({ whatsapp, settings = { commandPrefix: '!' } }) {
@@ -150,10 +162,18 @@ async function setup(overrides = {}) {
     whatsapp,
     settings: overrides.settings,
   });
+  const normalized = [];
+  const normalizePhoto =
+    overrides.normalizePhoto ??
+    (async (bytes) => {
+      normalized.push(Buffer.from(bytes));
 
-  await adminPlugin.setup(ctx);
+      return Buffer.from(`normalized:${bytes.length}`);
+    });
 
-  return { whatsapp, calls, commands, listeners };
+  await createAdminPlugin({ normalizePhoto }).setup(ctx);
+
+  return { whatsapp, calls, commands, listeners, normalized };
 }
 
 test('registra os oito comandos de administração', async () => {
@@ -213,7 +233,7 @@ test('findParticipant encontra por JID e por telefone', () => {
   assert.equal(findParticipant(metadata, '000@s.whatsapp.net'), null);
 });
 
-test('ban por menção remove o membro do grupo', async () => {
+test('ban por menção remove o membro e envia a menção', async () => {
   const { whatsapp, commands, calls } = await setup();
   const replies = [];
 
@@ -222,7 +242,37 @@ test('ban por menção remove o membro do grupo', async () => {
   );
 
   assert.deepEqual(calls.remove, [[GROUP, [MEMBER]]]);
-  assert.match(replies[0], /foi banido/);
+  assert.equal(replies.length, 0);
+  assert.equal(calls.sent.length, 1);
+  assert.equal(calls.sent[0].jid, GROUP);
+  assert.match(calls.sent[0].content, /^🚫 @5511999999999 foi banido do grupo\.$/);
+  assert.deepEqual(calls.sent[0].options.mentions, [MEMBER]);
+});
+
+test('ban usa o JID do grupo (LID) na menção', async () => {
+  const { whatsapp, commands, calls } = await setup({
+    whatsapp: {
+      groups: {
+        metadata: async () => ({
+          participants: [{ jid: '999@lid', phoneJid: MEMBER }],
+        }),
+      },
+    },
+  });
+  const replies = [];
+
+  await findCommand(commands, 'ban').run(
+    createCommandCtx({
+      whatsapp,
+      rawArgs: '5511999999999',
+      message: plainMessage(),
+      replies,
+    }),
+  );
+
+  assert.equal(calls.sent.length, 1);
+  assert.match(calls.sent[0].content, /@999 foi banido/);
+  assert.deepEqual(calls.sent[0].options.mentions, ['999@lid']);
 });
 
 test('ban sem alvo mostra o uso', async () => {
@@ -271,7 +321,7 @@ test('ban por número monta o JID do telefone', async () => {
   assert.deepEqual(calls.remove, [[GROUP, [MEMBER]]]);
 });
 
-test('promover chama promote', async () => {
+test('promover chama promote e menciona o membro', async () => {
   const { whatsapp, commands, calls } = await setup();
 
   await findCommand(commands, 'promover').run(
@@ -279,9 +329,12 @@ test('promover chama promote', async () => {
   );
 
   assert.deepEqual(calls.promote, [[GROUP, [MEMBER]]]);
+  assert.equal(calls.sent.length, 1);
+  assert.match(calls.sent[0].content, /@5511999999999 agora é admin/);
+  assert.deepEqual(calls.sent[0].options.mentions, [MEMBER]);
 });
 
-test('rebaixar chama demote', async () => {
+test('rebaixar chama demote e menciona o membro', async () => {
   const { whatsapp, commands, calls } = await setup();
 
   await findCommand(commands, 'rebaixar').run(
@@ -289,6 +342,9 @@ test('rebaixar chama demote', async () => {
   );
 
   assert.deepEqual(calls.demote, [[GROUP, [MEMBER]]]);
+  assert.equal(calls.sent.length, 1);
+  assert.match(calls.sent[0].content, /@5511999999999 não é mais admin/);
+  assert.deepEqual(calls.sent[0].options.mentions, [MEMBER]);
 });
 
 test('rebaixar recusa o criador do grupo', async () => {
@@ -427,8 +483,8 @@ test('descgp recusa descrição longa', async () => {
   assert.equal(calls.setDescription.length, 0);
 });
 
-test('fotogp usa a imagem respondida', async () => {
-  const { whatsapp, commands, calls } = await setup();
+test('fotogp normaliza a imagem antes de enviar', async () => {
+  const { whatsapp, commands, calls, normalized } = await setup();
   const replies = [];
   const image = { imageMessage: { url: 'https://example.test/a' } };
 
@@ -437,8 +493,10 @@ test('fotogp usa a imagem respondida', async () => {
   );
 
   assert.ok(calls.downloaded);
+  assert.equal(normalized.length, 1);
+  assert.equal(normalized[0].toString(), 'image-bytes');
   assert.equal(calls.picture[1], GROUP);
-  assert.equal(calls.picture[0].toString(), 'image-bytes');
+  assert.equal(calls.picture[0].toString(), 'normalized:11');
   assert.match(replies[0], /Foto do grupo atualizada/);
 });
 

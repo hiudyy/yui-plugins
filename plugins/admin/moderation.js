@@ -25,6 +25,10 @@ function userLabel(jid) {
   return normalizeJid(jid) || 'membro';
 }
 
+function mentionText(jid) {
+  return `@${userLabel(jid)}`;
+}
+
 function createUsage(bot) {
   return function usage(ctx, name) {
     const prefix = bot?.settings?.()?.commandPrefix ?? '!';
@@ -42,6 +46,10 @@ function actionFailure(error) {
 
   if (/(not-found|\b404\b)/.test(text)) return 'o membro não está mais no grupo';
   if (/(rate|too many|\b429\b)/.test(text)) return 'o WhatsApp pediu para esperar um pouco';
+  if (/(enoent|magick.*(not found|não encontrado))/i.test(text)) {
+    return 'o ImageMagick não está instalado no servidor';
+  }
+  if (/(406|not-acceptable)/i.test(text)) return 'o WhatsApp recusou a imagem';
 
   return 'erro inesperado';
 }
@@ -85,7 +93,7 @@ async function resolveMember(ctx, name, usage) {
   return target;
 }
 
-async function applyParticipantAction(ctx, action, target, success) {
+async function applyParticipantAction(ctx, action, target, success, mentionJid = null) {
   const groupJid = await requireGroup(ctx);
 
   if (!groupJid) return;
@@ -99,14 +107,33 @@ async function applyParticipantAction(ctx, action, target, success) {
       return;
     }
 
-    await ctx.reply(success(userLabel(target)));
+    const resolved = mentionJid ?? (await resolveMentionJid(ctx, groupJid, target));
+    const text = success(mentionText(resolved));
+
+    await ctx.whatsapp.send(ctx.chat.jid, text, { mentions: [resolved] });
   } catch (error) {
     await reportFailure(ctx, 'executar a ação', error);
   }
 }
 
+/** Prefers the group-addressing JID (LID or PN) so the mention resolves. */
+async function resolveMentionJid(ctx, groupJid, target) {
+  try {
+    const metadata = await ctx.whatsapp.groups.metadata(groupJid);
+    const participant = findParticipant(metadata, target);
+
+    return participant?.jid ?? target;
+  } catch {
+    return target;
+  }
+}
+
 function createBanHandler({ usage }) {
   return async function ban(ctx) {
+    const groupJid = await requireGroup(ctx);
+
+    if (!groupJid) return;
+
     const target = await resolveMember(ctx, 'ban', usage);
 
     if (!target) return;
@@ -115,7 +142,7 @@ function createBanHandler({ usage }) {
       ctx,
       'remove',
       target,
-      (user) => `🚫 *${user}* foi banido do grupo.`,
+      (user) => `🚫 ${user} foi banido do grupo.`,
     );
   };
 }
@@ -130,7 +157,7 @@ function createPromoverHandler({ usage }) {
       ctx,
       'promote',
       target,
-      (user) => `✅ *${user}* agora é admin.`,
+      (user) => `✅ ${user} agora é admin.`,
     );
   };
 }
@@ -162,7 +189,7 @@ function createRebaixarHandler({ usage }) {
       ctx,
       'demote',
       target,
-      (user) => `✅ *${user}* não é mais admin.`,
+      (user) => `✅ ${user} não é mais admin.`,
     );
   };
 }
@@ -291,7 +318,7 @@ function createDescHandler({ config }) {
   };
 }
 
-function createFotoHandler({ usage }) {
+function createFotoHandler({ usage, normalizePhoto }) {
   return async function fotogp(ctx) {
     const groupJid = await requireGroup(ctx);
 
@@ -308,7 +335,8 @@ function createFotoHandler({ usage }) {
         throw new Error('setProfilePicture indisponível');
       }
 
-      const bytes = await ctx.whatsapp.downloadMedia(source);
+      const downloaded = await ctx.whatsapp.downloadMedia(source);
+      const bytes = normalizePhoto ? await normalizePhoto(downloaded) : downloaded;
 
       await setPicture.call(ctx.whatsapp.raw.profile, bytes, groupJid);
       await ctx.reply('🖼️ Foto do grupo atualizada.');
@@ -319,7 +347,7 @@ function createFotoHandler({ usage }) {
 }
 
 /** Builds every command handler with its dependencies injected. */
-export function createAdminHandlers({ config = {}, bot } = {}) {
+export function createAdminHandlers({ config = {}, bot, normalizePhoto } = {}) {
   const usage = createUsage(bot);
 
   return Object.freeze({
@@ -330,6 +358,6 @@ export function createAdminHandlers({ config = {}, bot } = {}) {
     linkgp: createLinkHandler(),
     nomegp: createNomeHandler({ config, usage }),
     descgp: createDescHandler({ config }),
-    fotogp: createFotoHandler({ usage }),
+    fotogp: createFotoHandler({ usage, normalizePhoto }),
   });
 }

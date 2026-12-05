@@ -1,9 +1,11 @@
 import { createAdminHandlers } from './moderation.js';
+import { createPhotoNormalizer } from './photo.js';
 
 const DEFAULT_CONFIG = Object.freeze({
   cooldownMs: 2000,
   maxNameLength: 100,
   maxDescriptionLength: 512,
+  magickPath: 'magick',
 });
 
 const COMMANDS = Object.freeze([
@@ -105,35 +107,42 @@ function readConfig(ctx) {
     maxNameLength: Number(read('maxNameLength')) || DEFAULT_CONFIG.maxNameLength,
     maxDescriptionLength:
       Number(read('maxDescriptionLength')) || DEFAULT_CONFIG.maxDescriptionLength,
+    magickPath: String(read('magickPath') ?? '') || DEFAULT_CONFIG.magickPath,
   });
 }
 
-export default {
-  async setup(ctx) {
-    const config = readConfig(ctx);
-    const handlers = createAdminHandlers({ config, bot: ctx.bot });
+/** Plugin factory; `normalizePhoto` is injectable for tests. */
+export function createAdminPlugin({ normalizePhoto } = {}) {
+  return {
+    async setup(ctx) {
+      const config = readConfig(ctx);
+      const photo = normalizePhoto ?? createPhotoNormalizer({ magickPath: config.magickPath });
+      const handlers = createAdminHandlers({ config, bot: ctx.bot, normalizePhoto: photo });
 
-    for (const command of COMMANDS) {
-      ctx.commands.register({
-        name: command.name,
-        aliases: command.aliases,
-        description: command.description,
-        tutorial: command.tutorial,
-        usage: command.usage,
-        examples: command.examples,
-        menu: command.menu,
-        scope: 'group',
-        permission: 'group_admin',
-        cooldownMs: config.cooldownMs,
-        async run(commandCtx) {
-          try {
-            await handlers[command.handler](commandCtx);
-          } catch (error) {
-            ctx.logger?.error?.(`[admin] ${command.name}: ${error?.message ?? error}`);
-            await commandCtx.reply(`⚠️ Não consegui executar *${command.name}*.`);
-          }
-        },
-      });
-    }
-  },
-};
+      for (const command of COMMANDS) {
+        ctx.commands.register({
+          name: command.name,
+          aliases: command.aliases,
+          description: command.description,
+          tutorial: command.tutorial,
+          usage: command.usage,
+          examples: command.examples,
+          menu: command.menu,
+          scope: 'group',
+          permission: 'group_admin',
+          cooldownMs: config.cooldownMs,
+          async run(commandCtx) {
+            try {
+              await handlers[command.handler](commandCtx);
+            } catch (error) {
+              ctx.logger?.error?.(`[admin] ${command.name}: ${error?.message ?? error}`);
+              await commandCtx.reply(`⚠️ Não consegui executar *${command.name}*.`);
+            }
+          },
+        });
+      }
+    },
+  };
+}
+
+export default createAdminPlugin();

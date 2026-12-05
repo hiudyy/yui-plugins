@@ -1,7 +1,7 @@
 {
   "id": "admin",
   "name": "Administração",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "apiVersion": 1,
   "entry": "index.js",
   "description": "Ferramentas de administração de grupos: banir, promover, rebaixar, abrir/fechar, link, nome, descrição e foto.",
@@ -18,7 +18,8 @@
   "defaultConfig": {
     "cooldownMs": 2000,
     "maxNameLength": 100,
-    "maxDescriptionLength": 512
+    "maxDescriptionLength": 512,
+    "magickPath": "magick"
   },
   "configSchema": {
     "cooldownMs": {
@@ -35,6 +36,11 @@
       "type": "number",
       "default": 512,
       "description": "Tamanho máximo da descrição do grupo aceito pelo descgp."
+    },
+    "magickPath": {
+      "type": "string",
+      "default": "magick",
+      "description": "Caminho ou nome do executável ImageMagick usado para preparar a foto do grupo."
     }
   }
 }
