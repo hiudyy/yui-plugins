@@ -75,6 +75,16 @@ function isOwner(senderJid, settings) {
   return owners.some((jid) => isSameUser(jid, senderJid));
 }
 
+/** Every JID variant the sender may have in the event (PN, LID, alt). */
+function senderCandidates(data) {
+  return [
+    data?.sender?.jid,
+    data?.raw?.key?.participant,
+    data?.raw?.key?.participantAlt,
+    data?.raw?.key?.participantPn,
+  ].filter((jid) => typeof jid === 'string' && jid !== '');
+}
+
 async function revokeMessage({ whatsapp, logger, groupJid, event }) {
   try {
     await whatsapp.revoke(groupJid, event);
@@ -162,10 +172,11 @@ export function createMessageHandler({ store, whatsapp, logger, getSettings }) {
     if (isCommandText(text, settings.commandPrefix)) return;
     if (!detectLink(text, state)) return;
 
+    const candidates = senderCandidates(data);
     const selfJid = whatsapp.getSelfJid?.();
 
-    if (selfJid && isSameUser(selfJid, senderJid)) return;
-    if (isOwner(senderJid, settings)) return;
+    if (selfJid && candidates.some((jid) => isSameUser(selfJid, jid))) return;
+    if (candidates.some((jid) => isOwner(jid, settings))) return;
     if (await senderIsAdmin({ whatsapp, groupJid, senderJid, logger })) return;
 
     const performed = await punish({
