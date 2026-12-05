@@ -72,6 +72,7 @@ function createCtx() {
   const rawSends = [];
   const uploads = [];
   const errors = [];
+  const listeners = new Map();
   const whatsapp = {
     async sendSticker(jid, buffer, options) {
       sentStickers.push({ jid, buffer, options });
@@ -142,11 +143,17 @@ function createCtx() {
     },
     db,
     commands: { register: (definition) => registered.push(definition) },
-    logger: { error: (message) => errors.push(message) },
+    events: {
+      on: (type, handler) => {
+        listeners.set(type, handler);
+        return () => listeners.delete(type);
+      },
+    },
+    logger: { error: (message) => errors.push(message), debug: () => {} },
     whatsapp,
   };
 
-  return { ctx, whatsapp, registered, sentStickers, rawSends, uploads, errors, store, kvStore, db };
+  return { ctx, whatsapp, registered, sentStickers, rawSends, uploads, errors, store, kvStore, db, listeners };
 }
 
 function createCommandCtx({
@@ -950,6 +957,87 @@ test('take preserva o áudio da figurinha com som', async () => {
   const sticker = rawSends[0].message.audioStickerMessage.message.stickerMessage;
   assert.equal(sticker.audioMessage.seconds, 3);
   assert.equal(sticker.audioMessage.mimetype, 'audio/ogg; codecs=opus');
+});
+
+test('take recupera o áudio da mensagem original quando a citação perde o som', async () => {
+  const { ctx, whatsapp, registered, rawSends, uploads, listeners } = createCtx();
+  const replies = [];
+  const plugin = createStickerPlugin({
+    downloadMediaToFile: async ({ dest }) => {
+      if (dest.endsWith('audio.ogg')) {
+        await writeFile(dest, Buffer.from('audio-recuperado'));
+      } else {
+        await writeFile(dest, Buffer.from('webp-bytes'));
+      }
+    },
+    applyStickerMeta: (buffer, { author, pack }) => ({
+      buffer: Buffer.from(`${author}|${pack}`),
+      isAnimated: false,
+    }),
+    firstFrameLength: () => 100,
+  });
+
+  await plugin.setup(ctx);
+
+  // The original sound sticker arrived earlier and was cached by the listener.
+  const original = {
+    key: { id: 'orig-1', remoteJid: '123@s.whatsapp.net', fromMe: false },
+    message: {
+      audioStickerMessage: {
+        message: {
+          stickerMessage: {
+            mimetype: 'image/webp',
+            directPath: '/sticker',
+            mediaKey: new Uint8Array(32),
+            audioMessage: {
+              mimetype: 'audio/ogg; codecs=opus',
+              directPath: '/audio',
+              mediaKey: new Uint8Array(32),
+              seconds: 4,
+            },
+          },
+        },
+      },
+    },
+  };
+  listeners.get('message.received')?.({ raw: original });
+
+  // The command quotes the sticker, but WhatsApp dropped the audio node.
+  const command = {
+    key: { id: 'cmd-1', remoteJid: '123@s.whatsapp.net', fromMe: false },
+    message: {
+      extendedTextMessage: {
+        text: '!take',
+        contextInfo: {
+          stanzaId: 'orig-1',
+          quotedMessage: {
+            stickerMessage: {
+              mimetype: 'image/webp',
+              directPath: '/sticker',
+              mediaKey: new Uint8Array(32),
+            },
+          },
+        },
+      },
+    },
+  };
+
+  await registered[4].run(
+    createCommandCtx({
+      message: command,
+      whatsapp,
+      reply: async (text) => replies.push(text),
+    }),
+  );
+
+  assert.equal(replies.length, 0);
+  assert.equal(uploads.length, 2);
+  assert.equal(uploads[1].buffer.toString(), 'audio-recuperado');
+  assert.equal(rawSends.length, 1);
+  assert.equal(rawSends[0].options.quote, command);
+
+  const sticker = rawSends[0].message.audioStickerMessage.message.stickerMessage;
+  assert.equal(sticker.audioMessage.seconds, 4);
 });
 
 test('rgtake com argumentos salva o take do remetente', async () => {

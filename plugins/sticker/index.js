@@ -135,7 +135,26 @@ export function createStickerPlugin(deps = {}) {
     async setup(ctx) {
       const config = readConfig(ctx);
       const handler = createStickerHandler({ config, deps });
-      const metaHandler = createMetaHandler({ config, deps });
+
+      // WhatsApp drops audioMessage from quotedMessage, so a quoted sound
+      // sticker arrives without its audio. Keep recent incoming messages and
+      // recover the original (with audio) by the quoted stanzaId.
+      const recent = new Map();
+      const remember = (event) => {
+        const id = event?.key?.id;
+
+        if (!id) return;
+
+        recent.delete(id);
+        recent.set(id, event);
+
+        if (recent.size > 200) recent.delete(recent.keys().next().value);
+      };
+      const resolveOriginal = (id) => (id ? recent.get(id) ?? null : null);
+
+      ctx.events?.on?.('message.received', (data) => remember(data?.raw ?? data));
+
+      const metaHandler = createMetaHandler({ config, deps, resolveOriginal });
       const saveTake = createTakeSaveHandler({ config, deps });
 
       for (const command of CONVERT_COMMANDS) {

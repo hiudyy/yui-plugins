@@ -265,10 +265,11 @@ export function extractSticker(event) {
   const direct = stickerFromInner(inner);
 
   if (direct) {
-    return { ...direct, fromQuote: false };
+    return { ...direct, fromQuote: false, stanzaId: null };
   }
 
-  const quoted = getContextInfo(message)?.quotedMessage;
+  const context = getContextInfo(message);
+  const quoted = context?.quotedMessage;
 
   if (!quoted) return null;
 
@@ -277,7 +278,12 @@ export function extractSticker(event) {
 
   if (!fromQuote) return null;
 
-  return { ...fromQuote, source: quotedInner, fromQuote: true };
+  return {
+    ...fromQuote,
+    source: quotedInner,
+    fromQuote: true,
+    stanzaId: typeof context?.stanzaId === 'string' ? context.stanzaId : null,
+  };
 }
 
 /**
@@ -862,11 +868,25 @@ export function applyStickerMeta(buffer, { author, pack, config, soundSha256 }) 
 }
 
 /** Handler for `rename` and `take`: downloads the sticker and re-sends it. */
-export function createMetaHandler({ config, deps = {} }) {
+export function createMetaHandler({ config, deps = {}, resolveOriginal } = {}) {
   const download = deps.downloadMediaToFile ?? downloadMediaToFile;
   const apply = deps.applyStickerMeta ?? applyStickerMeta;
   const sendSound = deps.sendSoundSticker ?? sendSoundSticker;
   const frameLength = deps.firstFrameLength ?? firstFrameLength;
+
+  function recoverAudio(sticker) {
+    if (!sticker || sticker.audio) return sticker;
+
+    const original = sticker.stanzaId ? resolveOriginal?.(sticker.stanzaId) : null;
+
+    if (!original) return sticker;
+
+    const full = extractSticker(original);
+
+    if (!full?.audio) return sticker;
+
+    return { ...sticker, audio: full.audio, sound: true };
+  }
 
   async function handleSound(commandCtx, sticker, { author, pack }, workDir) {
     const stickerPath = join(workDir, 'input.webp');
@@ -910,7 +930,9 @@ export function createMetaHandler({ config, deps = {} }) {
   }
 
   return async function handle(commandCtx, { author, pack }) {
-    const sticker = extractSticker(commandCtx.message);
+    let sticker = extractSticker(commandCtx.message);
+
+    sticker = recoverAudio(sticker);
 
     commandCtx.logger?.debug?.(
       `[sticker] meta som=${sticker?.sound === true} estrutura=${JSON.stringify(
