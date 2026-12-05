@@ -13,6 +13,9 @@ import {
   friendlyError,
   FfmpegMissingError,
   MediaTooLargeError,
+  buildBratImageArgs,
+  fitBratLayout,
+  parseBratArgs,
   parseEmojis,
   parseRenameArgs,
   stickerTextPointsize,
@@ -404,7 +407,7 @@ test('plugin registra os comandos de conversão, rename e take', async () => {
 
   await createStickerPlugin().setup(ctx);
 
-  assert.equal(registered.length, 10);
+  assert.equal(registered.length, 11);
   assert.deepEqual(registered.map((entry) => entry.name), [
     'sticker',
     'sticker2',
@@ -416,6 +419,7 @@ test('plugin registra os comandos de conversão, rename e take', async () => {
     'tomp4',
     'ttp',
     'attp',
+    'brat',
   ]);
   assert.deepEqual(registered[0].aliases, ['s', 'f']);
   assert.deepEqual(registered[1].aliases, ['s2', 'f2']);
@@ -432,6 +436,8 @@ test('plugin registra os comandos de conversão, rename e take', async () => {
   assert.deepEqual(registered[9].aliases, []);
   assert.equal(registered[8].permission, 'everyone');
   assert.equal(registered[9].permission, 'everyone');
+  assert.deepEqual(registered[10].aliases, ['bratgen']);
+  assert.equal(registered[10].permission, 'everyone');
 });
 
 test('comando sem mídia responde com instrução', async () => {
@@ -1509,4 +1515,119 @@ test('wrapStickerText quebra linhas e palavras longas', () => {
 test('stickerTextPointsize diminui para textos longos', () => {
   assert.ok(stickerTextPointsize(['oi']) > stickerTextPointsize(['linha de catorze']));
   assert.ok(stickerTextPointsize(Array(9).fill('linha de catorze')) < 60);
+});
+
+test('parseBratArgs lê o estilo opcional', () => {
+  assert.deepEqual(parseBratArgs('the moment'), { style: 'green', text: 'the moment' });
+  assert.deepEqual(parseBratArgs('white the moment'), { style: 'white', text: 'the moment' });
+  assert.deepEqual(parseBratArgs('branco teste'), { style: 'white', text: 'teste' });
+  assert.deepEqual(parseBratArgs('verde teste'), { style: 'green', text: 'teste' });
+  assert.deepEqual(parseBratArgs('   '), { style: 'green', text: '' });
+});
+
+test('fitBratLayout cresce a fonte até caber', () => {
+  const widths = new Map([
+    ['a', 100],
+    ['b', 100],
+  ]);
+  const layout = fitBratLayout(['a', 'b'], widths);
+
+  assert.equal(layout.lines.length, 1);
+  assert.ok(layout.pointsize > 300);
+});
+
+test('buildBratImageArgs usa a cor, justifica e aplica blur', () => {
+  const widths100 = new Map([
+    ['hello', 100],
+    ['world', 200],
+  ]);
+  const layout = { pointsize: 100, lines: [['hello', 'world']] };
+  const args = buildBratImageArgs({
+    style: 'white',
+    words: ['hello', 'world'],
+    widths100,
+    layout,
+    output: '/tmp/brat.png',
+    blur: 7,
+  });
+
+  assert.ok(args.includes('xc:#FFFFFF'));
+  assert.ok(args.includes('-blur'));
+  assert.ok(args.includes('0x7'));
+  assert.equal(args.filter((arg) => arg === '-annotate').length, 2);
+  assert.ok(args.some((arg) => String(arg).startsWith('+740.0+')));
+});
+
+test('brat gera figurinha verde por padrão', async () => {
+  const { ctx, whatsapp, registered, sentStickers } = createCtx();
+  const magickCalls = [];
+
+  await createStickerPlugin({
+    runMagick: async (path, args) => {
+      magickCalls.push(args);
+      await writeFile(args[args.length - 1], Buffer.from('png'));
+    },
+    measureWord: async ({ word }) => word.length * 20,
+    processMedia: async () => ({ webpBuffer: Buffer.from('webp-brat') }),
+    ensureMagick: async () => {},
+  }).setup(ctx);
+
+  const event = { key: { id: 'x' }, message: { conversation: '!brat the moment' } };
+
+  await registered[10].run(
+    createCommandCtx({ message: event, whatsapp, rawArgs: 'the moment' }),
+  );
+
+  assert.equal(magickCalls.length, 1);
+  assert.ok(magickCalls[0].includes('xc:#8ACF00'));
+  assert.ok(magickCalls[0].includes('-blur'));
+  assert.equal(sentStickers.length, 1);
+  assert.equal(sentStickers[0].buffer.toString(), 'webp-brat');
+  assert.equal(sentStickers[0].options.isAnimated, false);
+  assert.equal(sentStickers[0].options.quote, event);
+});
+
+test('brat white usa fundo branco', async () => {
+  const { ctx, whatsapp, registered, sentStickers } = createCtx();
+  const magickCalls = [];
+
+  await createStickerPlugin({
+    runMagick: async (path, args) => {
+      magickCalls.push(args);
+      await writeFile(args[args.length - 1], Buffer.from('png'));
+    },
+    measureWord: async ({ word }) => word.length * 20,
+    processMedia: async () => ({ webpBuffer: Buffer.from('webp-brat') }),
+    ensureMagick: async () => {},
+  }).setup(ctx);
+
+  await registered[10].run(
+    createCommandCtx({
+      message: { key: { id: 'x' }, message: { conversation: '!brat white the moment' } },
+      whatsapp,
+      rawArgs: 'white the moment',
+    }),
+  );
+
+  assert.ok(magickCalls[0].includes('xc:#FFFFFF'));
+  assert.equal(sentStickers.length, 1);
+});
+
+test('brat sem texto pede o texto', async () => {
+  const { ctx, whatsapp, registered, sentStickers } = createCtx();
+  const replies = [];
+
+  await createStickerPlugin().setup(ctx);
+
+  await registered[10].run(
+    createCommandCtx({
+      message: { key: { id: 'x' }, message: { conversation: '!brat' } },
+      whatsapp,
+      rawArgs: '',
+      reply: async (text) => replies.push(text),
+    }),
+  );
+
+  assert.equal(sentStickers.length, 0);
+  assert.match(replies[0], /brat \[green\|white\]/);
 });

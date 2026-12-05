@@ -1,4 +1,5 @@
 import {
+  createBratHandler,
   createExportHandler,
   createMetaHandler,
   createStickerHandler,
@@ -126,6 +127,21 @@ const TEXT_COMMANDS = Object.freeze([
   }),
 ]);
 
+const BRAT_COMMANDS = Object.freeze([
+  Object.freeze({
+    name: 'brat',
+    aliases: Object.freeze(['bratgen']),
+    description: 'Cria uma figurinha no estilo brat com o texto digitado.',
+    tutorial:
+      'Use {prefix}brat <texto> para o estilo verde clássico ou {prefix}brat white <texto> para o fundo branco.',
+    usage: '{prefix}brat [green|white] <texto>',
+    examples: Object.freeze([
+      '{prefix}brat the moment',
+      '{prefix}brat white the moment',
+    ]),
+  }),
+]);
+
 function numberConfig(ctx, key, fallback, { allowZero = false } = {}) {
   const value = Number(ctx.config.get(key));
   const valid = Number.isFinite(value) && (allowZero ? value >= 0 : value > 0);
@@ -219,6 +235,7 @@ export function createStickerPlugin(deps = {}) {
       const saveTake = createTakeSaveHandler({ config, deps });
       const exportHandler = createExportHandler({ config, deps, resolveOriginal });
       const textHandler = createTextStickerHandler({ config, deps });
+      const bratHandler = createBratHandler({ config, deps });
 
       for (const command of CONVERT_COMMANDS) {
         ctx.commands.register({
@@ -369,6 +386,31 @@ export function createStickerPlugin(deps = {}) {
                 text: commandCtx.rawArgs ?? '',
                 animated: command.animated,
               });
+            } catch (error) {
+              ctx.logger?.error?.(
+                `[sticker] ${command.name}: ${error?.message ?? error}`,
+              );
+              await commandCtx.reply(`⚠️ ${friendlyError(error)}`);
+            }
+          },
+        });
+      }
+
+      for (const command of BRAT_COMMANDS) {
+        ctx.commands.register({
+          name: command.name,
+          aliases: command.aliases,
+          description: command.description,
+          tutorial: command.tutorial,
+          usage: command.usage,
+          examples: command.examples,
+          menu: 'fig',
+          scope: 'both',
+          permission: 'everyone',
+          cooldownMs: config.cooldownMs,
+          async run(commandCtx) {
+            try {
+              await bratHandler(commandCtx, commandCtx.rawArgs ?? '');
             } catch (error) {
               ctx.logger?.error?.(
                 `[sticker] ${command.name}: ${error?.message ?? error}`,

@@ -1728,6 +1728,257 @@ export function createTextStickerHandler({ config, deps = {} } = {}) {
   };
 }
 
+const BRAT_FONT = 'Liberation-Sans-Narrow-Bold';
+const BRAT_SIZE = 1000;
+const BRAT_TARGET_WIDTH = 880;
+const BRAT_MARGIN = (BRAT_SIZE - BRAT_TARGET_WIDTH) / 2;
+const BRAT_SPACE_WIDTH_100 = 21;
+const BRAT_LINE_HEIGHT = 1.2;
+const BRAT_MAX_HEIGHT = BRAT_SIZE * 0.9;
+const BRAT_MAX_CHARS = 200;
+const BRAT_BLUR = 7;
+const BRAT_BACKGROUNDS = Object.freeze({
+  green: '#8ACF00',
+  white: '#FFFFFF',
+});
+
+/** Parses `brat [green|white] <texto>`, defaulting to the green style. */
+export function parseBratArgs(rawArgs) {
+  const parts = String(rawArgs ?? '').trim().split(/\s+/).filter(Boolean);
+  let style = 'green';
+
+  if (parts.length > 0) {
+    const first = parts[0].toLowerCase();
+
+    if (first === 'white' || first === 'branco') {
+      style = 'white';
+      parts.shift();
+    } else if (first === 'green' || first === 'verde') {
+      style = 'green';
+      parts.shift();
+    }
+  }
+
+  return { style, text: parts.join(' ') };
+}
+
+function wrapBratWords(words, widths100, pointsize, options = {}) {
+  const targetWidth = options.targetWidth ?? BRAT_TARGET_WIDTH;
+  const spaceWidth100 = options.spaceWidth100 ?? BRAT_SPACE_WIDTH_100;
+  const scale = pointsize / 100;
+  const lines = [];
+  let current = [];
+  let currentWidth = 0;
+
+  for (const word of words) {
+    const width = (widths100.get(word) ?? 0) * scale;
+
+    if (width > targetWidth) return null;
+
+    if (current.length === 0) {
+      current = [word];
+      currentWidth = width;
+      continue;
+    }
+
+    const space = spaceWidth100 * scale;
+
+    if (currentWidth + space + width <= targetWidth) {
+      current.push(word);
+      currentWidth += space + width;
+    } else {
+      lines.push(current);
+      current = [word];
+      currentWidth = width;
+    }
+  }
+
+  lines.push(current);
+
+  return lines;
+}
+
+/**
+ * Finds the largest font size whose wrapped block still fits the canvas,
+ * matching the reference brat generator (width 880, height 90%).
+ */
+export function fitBratLayout(words, widths100, options = {}) {
+  const maxHeight = options.maxHeight ?? BRAT_MAX_HEIGHT;
+  const maxPointsize = options.maxPointsize ?? 700;
+  let lo = 8;
+  let hi = maxPointsize;
+  let best = null;
+
+  while (hi - lo > 0.5) {
+    const mid = (lo + hi) / 2;
+    const lines = wrapBratWords(words, widths100, mid, options);
+    const height = lines ? lines.length * mid * BRAT_LINE_HEIGHT : Infinity;
+
+    if (lines && height <= maxHeight) {
+      best = { pointsize: mid, lines };
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  if (best) return best;
+
+  const pointsize = 8;
+  const lines = wrapBratWords(words, widths100, pointsize, options) ?? [words];
+
+  return { pointsize, lines };
+}
+
+/** Builds the ImageMagick args for a 1000×1000 brat image. */
+export function buildBratImageArgs({
+  style,
+  words,
+  widths100,
+  layout,
+  output,
+  blur = BRAT_BLUR,
+}) {
+  const background = BRAT_BACKGROUNDS[style] ?? BRAT_BACKGROUNDS.green;
+  const { pointsize, lines } = layout;
+  const scale = pointsize / 100;
+  const widths = new Map(words.map((word) => [word, (widths100.get(word) ?? 0) * scale]));
+  const lineHeight = pointsize * BRAT_LINE_HEIGHT;
+  const totalHeight = lines.length * lineHeight;
+  const startY = (BRAT_SIZE - totalHeight) / 2 + pointsize * 0.9;
+  const args = [
+    '-size',
+    `${BRAT_SIZE}x${BRAT_SIZE}`,
+    `xc:${background}`,
+    '-font',
+    BRAT_FONT,
+    '-pointsize',
+    String(pointsize),
+    '-fill',
+    '#000000',
+    '-stroke',
+    'none',
+    '-gravity',
+    'NorthWest',
+  ];
+
+  lines.forEach((line, index) => {
+    const y = startY + index * lineHeight;
+
+    if (line.length === 1) {
+      const x = (BRAT_SIZE - widths.get(line[0])) / 2;
+
+      args.push('-annotate', `+${x.toFixed(1)}+${y.toFixed(1)}`, escapeAnnotate(line[0]));
+      return;
+    }
+
+    const sum = line.reduce((total, word) => total + widths.get(word), 0);
+    const gap = (BRAT_TARGET_WIDTH - sum) / (line.length - 1);
+    let x = BRAT_MARGIN;
+
+    for (const word of line) {
+      args.push('-annotate', `+${x.toFixed(1)}+${y.toFixed(1)}`, escapeAnnotate(word));
+      x += widths.get(word) + gap;
+    }
+  });
+
+  if (blur > 0) args.push('-blur', `0x${blur}`);
+
+  args.push('-depth', '8', '-strip', output);
+
+  return args;
+}
+
+/**
+ * Creates the `brat` handler. Text is lowercased and rendered on a 1000×1000
+ * canvas with the classic brat typography (narrow bold, justified lines) and a
+ * Gaussian blur, then converted to a 512×512 sticker.
+ */
+export function createBratHandler({ config, deps = {} } = {}) {
+  const magick = deps.runMagick ?? runMagick;
+  const process = deps.processMedia ?? processMedia;
+  const ensureImageTools = deps.ensureMagick ?? ensureMagick;
+  const measureWord =
+    deps.measureWord ??
+    (async ({ magickPath, font, word }) => {
+      const { stdout } = await magick(
+        magickPath,
+        [
+          '-font',
+          font,
+          '-pointsize',
+          '100',
+          `label:${escapeAnnotate(word)}`,
+          '-format',
+          '%w',
+          'info:',
+        ],
+        10_000,
+      );
+      const width = Number.parseFloat(String(stdout ?? '').trim());
+
+      return Number.isFinite(width) && width > 0 ? width : 0;
+    });
+
+  return async function handle(commandCtx, rawArgs) {
+    const { style, text } = parseBratArgs(rawArgs);
+
+    if (!text) {
+      await commandCtx.reply(
+        '⚠️ Use: brat [green|white] <texto> (ex.: brat the moment).',
+      );
+      return;
+    }
+
+    const words = text.slice(0, BRAT_MAX_CHARS).toLowerCase().split(/\s+/).filter(Boolean);
+
+    if (words.length === 0) {
+      await commandCtx.reply('⚠️ Digite um texto para o brat.');
+      return;
+    }
+
+    const workDir = await mkdtemp(join(tmpdir(), 'yui-sticker-brat-'));
+
+    try {
+      await ensureImageTools({ magickPath: config.magickPath });
+
+      const widths100 = new Map();
+
+      for (const word of new Set(words)) {
+        widths100.set(
+          word,
+          await measureWord({ magickPath: config.magickPath, font: BRAT_FONT, word }),
+        );
+      }
+
+      const layout = fitBratLayout(words, widths100);
+      const pngPath = join(workDir, 'brat.png');
+
+      await magick(
+        config.magickPath,
+        buildBratImageArgs({ style, words, widths100, layout, output: pngPath }),
+        20_000,
+      );
+
+      const result = await process({
+        inputPath: pngPath,
+        kind: 'image',
+        mode: 'contain',
+        withAudio: false,
+        config,
+        workDir,
+      });
+
+      await commandCtx.whatsapp.sendSticker(commandCtx.chat.jid, result.webpBuffer, {
+        quote: commandCtx.message,
+        isAnimated: false,
+      });
+    } finally {
+      await rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+  };
+}
+
 /** Maps known failures to short PT-BR replies. */
 export function friendlyError(error) {
   if (error instanceof FfmpegMissingError) {
