@@ -32,8 +32,8 @@ const CONFIG = Object.freeze({
   ffmpegPath: 'ffmpeg',
   ffprobePath: 'ffprobe',
   maxDurationSec: 10,
-  maxStaticBytes: 100000,
-  maxAnimatedBytes: 500000,
+  maxStaticBytes: 102400,
+  maxAnimatedBytes: 512000,
   maxSoundBytes: 950000,
   maxMediaBytes: 67108864,
   packName: 'Yui Stickers',
@@ -744,6 +744,27 @@ test('applyStickerMeta renomeia WebP e rejeita buffer inválido', () => {
     }),
     /WebP/,
   );
+});
+
+test('applyStickerMeta não bloqueia figurinha acima do limite (renomear só troca EXIF)', () => {
+  const frame = Buffer.alloc(600000, 7);
+  const webp = riff([
+    makeChunk('VP8X', vp8xPayload(512, 512, 0x12)),
+    makeChunk('ANIM', Buffer.alloc(6)),
+    makeChunk('ANMF', Buffer.concat([Buffer.alloc(16), frame])),
+  ]);
+
+  assert.ok(webp.length > CONFIG.maxAnimatedBytes);
+
+  const result = applyStickerMeta(webp, {
+    author: 'Yui',
+    pack: 'Pacote',
+    config: CONFIG,
+  });
+
+  assert.equal(result.isAnimated, true);
+  assert.equal(parseExif(result.buffer)['sticker-pack-name'], 'Pacote');
+  assert.ok(result.buffer.length > CONFIG.maxAnimatedBytes);
 });
 
 test('comando rename envia a figurinha com autor e pacote novos', async () => {

@@ -792,14 +792,10 @@ export function applyStickerMeta(buffer, { author, pack, config }) {
     publisher: author,
     emojis: parseEmojis(config.emojis),
   });
-  const maxBytes = animated ? config.maxAnimatedBytes : config.maxStaticBytes;
 
-  if (out.length > maxBytes) {
-    throw new MediaTooLargeError(
-      `Figurinha muito grande após renomear (${out.length} bytes; limite ${maxBytes}).`,
-    );
-  }
-
+  // Renaming only swaps the EXIF; the media bytes stay untouched. We skip the
+  // sticker size cap here on purpose: the input was already a valid sticker
+  // (WhatsApp delivered it), and the cap exists only to bound creation.
   return { buffer: out, isAnimated: animated };
 }
 
