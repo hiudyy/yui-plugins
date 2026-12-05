@@ -433,7 +433,7 @@ export async function ensureMagick({ magickPath }) {
  * first still frame). It is only needed for animated stickers.
  */
 export async function runMagick(magickPath, args, timeoutMs = 30_000) {
-  await execFileAsync(magickPath, args, {
+  return execFileAsync(magickPath, args, {
     timeout: timeoutMs,
     maxBuffer: 16 * 1024 * 1024,
   });
@@ -1421,6 +1421,307 @@ export function createStickerHandler({ config, deps = {} }) {
           isAnimated: result.isAnimated === true,
         },
       );
+    } finally {
+      await rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+  };
+}
+
+const TEXT_BACKGROUNDS = Object.freeze([
+  '#1b5e20',
+  '#0d47a1',
+  '#4a148c',
+  '#b71c1c',
+  '#006064',
+  '#e65100',
+  '#263238',
+  '#3e2723',
+  '#880e4f',
+  '#1a237e',
+]);
+
+const TEXT_COLORS = Object.freeze([
+  '#ffffff',
+  '#ffeb3b',
+  '#ff4081',
+  '#00e5ff',
+  '#76ff03',
+  '#ff9100',
+  '#e040fb',
+  '#40c4ff',
+  '#ff5252',
+  '#b2ff59',
+]);
+
+const TEXT_FONTS = Object.freeze([
+  'DejaVu-Sans-Bold',
+  'DejaVu-Sans-Condensed-Bold',
+  'DejaVu-Serif-Bold',
+  'Lato-Bold',
+  'Lato-Black',
+  'Liberation-Sans-Bold',
+  'Liberation-Sans-Narrow-Bold',
+  'Noto-Sans-Bold',
+  'Ubuntu-Bold',
+]);
+
+const TEXT_MAX_CHARS = 120;
+const TEXT_LINE_CHARS = 14;
+const ATTP_FRAMES = 20;
+const ATTP_FPS = 10;
+
+function pickRandom(list, random) {
+  const index = Math.floor(random() * list.length);
+
+  return list[Math.min(Math.max(index, 0), list.length - 1)];
+}
+
+/** Wraps text into short lines and breaks words longer than the limit. */
+export function wrapStickerText(text, maxChars = TEXT_LINE_CHARS) {
+  const words = String(text).trim().split(/\s+/).filter(Boolean);
+  const lines = [];
+  let current = '';
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+
+    if (candidate.length <= maxChars) {
+      current = candidate;
+      continue;
+    }
+
+    if (current) lines.push(current);
+
+    let rest = word;
+
+    while (rest.length > maxChars) {
+      lines.push(rest.slice(0, maxChars));
+      rest = rest.slice(maxChars);
+    }
+
+    current = rest;
+  }
+
+  if (current) lines.push(current);
+
+  return lines;
+}
+
+/** Picks a font size that keeps every line inside the 512×512 canvas. */
+export function stickerTextPointsize(lines, measured = {}) {
+  const longest = Math.max(1, ...lines.map((line) => line.length));
+  const width100 = measured.width > 0 ? measured.width : longest * 58;
+  const height100 = measured.height > 0 ? measured.height : Math.max(1, lines.length) * 125;
+  const byWidth = Math.floor((100 * 430) / width100);
+  const byHeight = Math.floor((100 * 430) / height100);
+
+  return Math.max(24, Math.min(130, byWidth, byHeight));
+}
+
+/** Measures the rendered text at 100pt so the final size never overflows. */
+async function measureStickerText({ magickPath, font, annotation, magick }) {
+  const { stdout } = await magick(
+    magickPath,
+    [
+      '-font',
+      font,
+      '-pointsize',
+      '100',
+      `label:${annotation}`,
+      '-format',
+      '%w %h',
+      'info:',
+    ],
+    10_000,
+  );
+  const [width, height] = String(stdout ?? '')
+    .trim()
+    .split(/\s+/)
+    .map(Number);
+
+  return {
+    width: Number.isFinite(width) && width > 0 ? width : 0,
+    height: Number.isFinite(height) && height > 0 ? height : 0,
+  };
+}
+
+/** Escapes the characters `-annotate` treats as escapes. */
+function escapeAnnotate(text) {
+  return String(text)
+    .replace(/\\/g, '\\\\')
+    .replace(/%/g, '%%')
+    .replace(/@/g, '\\@');
+}
+
+/** Builds the ImageMagick args for one text frame. */
+export function buildTextFrameArgs({
+  background,
+  color,
+  font,
+  pointsize,
+  annotation,
+  output,
+}) {
+  return [
+    '-size',
+    '512x512',
+    `xc:${background}`,
+    '-font',
+    font,
+    '-pointsize',
+    String(pointsize),
+    '-fill',
+    color,
+    '-stroke',
+    '#000000',
+    '-strokewidth',
+    String(Math.max(2, Math.round(pointsize / 14))),
+    '-gravity',
+    'center',
+    '-annotate',
+    '+0+0',
+    annotation,
+    '-depth',
+    '8',
+    '-strip',
+    output,
+  ];
+}
+
+/**
+ * Creates the `ttp` (static) and `attp` (animated) text sticker handlers.
+ * Text is rendered locally with ImageMagick, so no external service is used;
+ * `attp` cycles the text color across frames.
+ */
+export function createTextStickerHandler({ config, deps = {} } = {}) {
+  const magick = deps.runMagick ?? runMagick;
+  const ffmpeg = deps.runFfmpeg ?? runFfmpeg;
+  const process = deps.processMedia ?? processMedia;
+  const ensureImageTools = deps.ensureMagick ?? ensureMagick;
+  const random = deps.random ?? Math.random;
+  const measure = deps.measureText ?? ((options) => measureStickerText({ ...options, magick }));
+
+  return async function handle(commandCtx, { text, animated }) {
+    const raw = String(text ?? '').trim();
+    const command = animated ? 'attp' : 'ttp';
+
+    if (!raw) {
+      await commandCtx.reply(`⚠️ Use: ${command} <texto> (ex.: ${command} Olá mundo).`);
+      return;
+    }
+
+    if (raw.length > TEXT_MAX_CHARS) {
+      await commandCtx.reply(`⚠️ Texto muito longo. Use até ${TEXT_MAX_CHARS} caracteres.`);
+      return;
+    }
+
+    const workDir = await mkdtemp(join(tmpdir(), 'yui-sticker-text-'));
+
+    try {
+      await ensureImageTools({ magickPath: config.magickPath });
+
+      const lines = wrapStickerText(raw);
+      const annotation = lines.map(escapeAnnotate).join('\\n');
+      const background = pickRandom(TEXT_BACKGROUNDS, random);
+      const font = pickRandom(TEXT_FONTS, random);
+      const start = Math.floor(random() * TEXT_COLORS.length);
+      const measured = await measure({
+        magickPath: config.magickPath,
+        font,
+        annotation,
+      });
+      const pointsize = stickerTextPointsize(lines, measured);
+
+      if (!animated) {
+        const pngPath = join(workDir, 'frame_000.png');
+
+        await magick(
+          config.magickPath,
+          buildTextFrameArgs({
+            background,
+            color: TEXT_COLORS[start],
+            font,
+            pointsize,
+            annotation,
+            output: pngPath,
+          }),
+          15_000,
+        );
+
+        const result = await process({
+          inputPath: pngPath,
+          kind: 'image',
+          mode: 'stretch',
+          withAudio: false,
+          config,
+          workDir,
+        });
+
+        await commandCtx.whatsapp.sendSticker(commandCtx.chat.jid, result.webpBuffer, {
+          quote: commandCtx.message,
+          isAnimated: false,
+        });
+        return;
+      }
+
+      for (let i = 0; i < ATTP_FRAMES; i += 1) {
+        const pngPath = join(workDir, `frame_${String(i).padStart(3, '0')}.png`);
+
+        await magick(
+          config.magickPath,
+          buildTextFrameArgs({
+            background,
+            color: TEXT_COLORS[(start + i) % TEXT_COLORS.length],
+            font,
+            pointsize,
+            annotation,
+            output: pngPath,
+          }),
+          15_000,
+        );
+      }
+
+      const webpPath = join(workDir, 'out.webp');
+
+      await ffmpeg(
+        config.ffmpegPath,
+        [
+          '-framerate',
+          String(ATTP_FPS),
+          '-i',
+          join(workDir, 'frame_%03d.png'),
+          '-c:v',
+          'libwebp_anim',
+          '-lossless',
+          '0',
+          '-compression_level',
+          '6',
+          '-q:v',
+          '50',
+          '-loop',
+          '0',
+          '-preset',
+          'picture',
+          '-an',
+          '-vsync',
+          '0',
+          webpPath,
+        ],
+        20_000,
+      );
+
+      const buffer = await readFile(webpPath);
+
+      if (buffer.length > config.maxAnimatedBytes) {
+        throw new MediaTooLargeError(
+          `Figurinha animada muito grande (${buffer.length} bytes; limite ${config.maxAnimatedBytes}).`,
+        );
+      }
+
+      await commandCtx.whatsapp.sendSticker(commandCtx.chat.jid, buffer, {
+        quote: commandCtx.message,
+        isAnimated: true,
+      });
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => {});
     }

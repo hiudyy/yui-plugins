@@ -15,7 +15,9 @@ import {
   MediaTooLargeError,
   parseEmojis,
   parseRenameArgs,
+  stickerTextPointsize,
   videoPresets,
+  wrapStickerText,
 } from './media.js';
 import {
   buildExif,
@@ -402,7 +404,7 @@ test('plugin registra os comandos de conversão, rename e take', async () => {
 
   await createStickerPlugin().setup(ctx);
 
-  assert.equal(registered.length, 8);
+  assert.equal(registered.length, 10);
   assert.deepEqual(registered.map((entry) => entry.name), [
     'sticker',
     'sticker2',
@@ -412,6 +414,8 @@ test('plugin registra os comandos de conversão, rename e take', async () => {
     'rgtake',
     'toimg',
     'tomp4',
+    'ttp',
+    'attp',
   ]);
   assert.deepEqual(registered[0].aliases, ['s', 'f']);
   assert.deepEqual(registered[1].aliases, ['s2', 'f2']);
@@ -424,6 +428,10 @@ test('plugin registra os comandos de conversão, rename e take', async () => {
   assert.equal(registered[5].permission, 'everyone');
   assert.equal(registered[6].permission, 'everyone');
   assert.equal(registered[7].permission, 'everyone');
+  assert.deepEqual(registered[8].aliases, []);
+  assert.deepEqual(registered[9].aliases, []);
+  assert.equal(registered[8].permission, 'everyone');
+  assert.equal(registered[9].permission, 'everyone');
 });
 
 test('comando sem mídia responde com instrução', async () => {
@@ -1384,4 +1392,121 @@ test('toimg sem figurinha pede para responder', async () => {
   );
 
   assert.match(replies[0], /figurinha/);
+});
+
+test('ttp gera figurinha estática com o texto', async () => {
+  const { ctx, whatsapp, registered, sentStickers } = createCtx();
+  const magickCalls = [];
+
+  await createStickerPlugin({
+    runMagick: async (path, args) => {
+      magickCalls.push(args);
+      await writeFile(args[args.length - 1], Buffer.from('png'));
+    },
+    processMedia: async () => ({ webpBuffer: Buffer.from('webp-static') }),
+    ensureMagick: async () => {},
+    measureText: async () => ({ width: 500, height: 200 }),
+    random: () => 0,
+  }).setup(ctx);
+
+  const event = { key: { id: 'x' }, message: { conversation: '!ttp Olá mundo' } };
+
+  await registered[8].run(
+    createCommandCtx({ message: event, whatsapp, rawArgs: 'Olá mundo' }),
+  );
+
+  assert.equal(magickCalls.length, 1);
+  assert.ok(magickCalls[0].includes('-annotate'));
+  assert.ok(magickCalls[0].includes('Olá mundo'));
+  assert.equal(sentStickers.length, 1);
+  assert.equal(sentStickers[0].buffer.toString(), 'webp-static');
+  assert.equal(sentStickers[0].options.isAnimated, false);
+  assert.equal(sentStickers[0].options.quote, event);
+});
+
+test('ttp sem texto pede o texto', async () => {
+  const { ctx, whatsapp, registered, sentStickers } = createCtx();
+  const replies = [];
+
+  await createStickerPlugin().setup(ctx);
+
+  await registered[8].run(
+    createCommandCtx({
+      message: { key: { id: 'x' }, message: { conversation: '!ttp' } },
+      whatsapp,
+      rawArgs: '',
+      reply: async (text) => replies.push(text),
+    }),
+  );
+
+  assert.equal(sentStickers.length, 0);
+  assert.match(replies[0], /ttp <texto>/);
+});
+
+test('attp gera figurinha animada com o texto', async () => {
+  const { ctx, whatsapp, registered, sentStickers } = createCtx();
+  const magickCalls = [];
+  const ffmpegCalls = [];
+
+  await createStickerPlugin({
+    runMagick: async (path, args) => {
+      magickCalls.push(args);
+      await writeFile(args[args.length - 1], Buffer.from('png'));
+    },
+    runFfmpeg: async (path, args) => {
+      ffmpegCalls.push(args);
+      await writeFile(args[args.length - 1], Buffer.from('webp-anim'));
+    },
+    ensureMagick: async () => {},
+    measureText: async () => ({ width: 500, height: 200 }),
+    random: () => 0,
+  }).setup(ctx);
+
+  const event = { key: { id: 'x' }, message: { conversation: '!attp Olá' } };
+
+  await registered[9].run(
+    createCommandCtx({ message: event, whatsapp, rawArgs: 'Olá' }),
+  );
+
+  assert.equal(magickCalls.length, 20);
+  assert.equal(ffmpegCalls.length, 1);
+  assert.ok(ffmpegCalls[0].includes('libwebp_anim'));
+  assert.equal(sentStickers.length, 1);
+  assert.equal(sentStickers[0].buffer.toString(), 'webp-anim');
+  assert.equal(sentStickers[0].options.isAnimated, true);
+  assert.equal(sentStickers[0].options.quote, event);
+});
+
+test('attp sem texto pede o texto', async () => {
+  const { ctx, whatsapp, registered, sentStickers } = createCtx();
+  const replies = [];
+
+  await createStickerPlugin().setup(ctx);
+
+  await registered[9].run(
+    createCommandCtx({
+      message: { key: { id: 'x' }, message: { conversation: '!attp' } },
+      whatsapp,
+      rawArgs: '',
+      reply: async (text) => replies.push(text),
+    }),
+  );
+
+  assert.equal(sentStickers.length, 0);
+  assert.match(replies[0], /attp <texto>/);
+});
+
+test('wrapStickerText quebra linhas e palavras longas', () => {
+  assert.deepEqual(wrapStickerText('uma frase curta'), ['uma frase', 'curta']);
+  assert.deepEqual(wrapStickerText('abcdefghijklmnop', 5), [
+    'abcde',
+    'fghij',
+    'klmno',
+    'p',
+  ]);
+});
+
+test('stickerTextPointsize diminui para textos longos', () => {
+  assert.ok(stickerTextPointsize(['oi']) > stickerTextPointsize(['linha de catorze']));
+  assert.ok(stickerTextPointsize(Array(9).fill('linha de catorze')) < 60);
 });

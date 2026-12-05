@@ -3,6 +3,7 @@ import {
   createMetaHandler,
   createStickerHandler,
   createTakeSaveHandler,
+  createTextStickerHandler,
   extractSticker,
   friendlyError,
   parseRenameArgs,
@@ -102,6 +103,29 @@ const EXPORT_COMMANDS = Object.freeze([
   }),
 ]);
 
+const TEXT_COMMANDS = Object.freeze([
+  Object.freeze({
+    name: 'ttp',
+    aliases: Object.freeze([]),
+    animated: false,
+    description: 'Cria uma figurinha com o texto que você escrever.',
+    tutorial:
+      'Use {prefix}ttp <texto> para gerar uma figurinha com o texto em uma cor e fonte aleatórias.',
+    usage: '{prefix}ttp <texto>',
+    examples: Object.freeze(['{prefix}ttp Olá mundo']),
+  }),
+  Object.freeze({
+    name: 'attp',
+    aliases: Object.freeze([]),
+    animated: true,
+    description: 'Cria uma figurinha animada com o texto que você escrever.',
+    tutorial:
+      'Use {prefix}attp <texto> para gerar uma figurinha animada com o texto mudando de cor.',
+    usage: '{prefix}attp <texto>',
+    examples: Object.freeze(['{prefix}attp Olá mundo']),
+  }),
+]);
+
 function numberConfig(ctx, key, fallback, { allowZero = false } = {}) {
   const value = Number(ctx.config.get(key));
   const valid = Number.isFinite(value) && (allowZero ? value >= 0 : value > 0);
@@ -194,6 +218,7 @@ export function createStickerPlugin(deps = {}) {
       const metaHandler = createMetaHandler({ config, deps, resolveOriginal });
       const saveTake = createTakeSaveHandler({ config, deps });
       const exportHandler = createExportHandler({ config, deps, resolveOriginal });
+      const textHandler = createTextStickerHandler({ config, deps });
 
       for (const command of CONVERT_COMMANDS) {
         ctx.commands.register({
@@ -316,6 +341,34 @@ export function createStickerPlugin(deps = {}) {
           async run(commandCtx) {
             try {
               await exportHandler(commandCtx, command.target);
+            } catch (error) {
+              ctx.logger?.error?.(
+                `[sticker] ${command.name}: ${error?.message ?? error}`,
+              );
+              await commandCtx.reply(`⚠️ ${friendlyError(error)}`);
+            }
+          },
+        });
+      }
+
+      for (const command of TEXT_COMMANDS) {
+        ctx.commands.register({
+          name: command.name,
+          aliases: command.aliases,
+          description: command.description,
+          tutorial: command.tutorial,
+          usage: command.usage,
+          examples: command.examples,
+          menu: 'fig',
+          scope: 'both',
+          permission: 'everyone',
+          cooldownMs: config.cooldownMs,
+          async run(commandCtx) {
+            try {
+              await textHandler(commandCtx, {
+                text: commandCtx.rawArgs ?? '',
+                animated: command.animated,
+              });
             } catch (error) {
               ctx.logger?.error?.(
                 `[sticker] ${command.name}: ${error?.message ?? error}`,
