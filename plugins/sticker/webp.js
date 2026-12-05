@@ -200,7 +200,7 @@ export function parseExif(buffer) {
  * Rewrites the pack name/publisher in the WhatsApp EXIF, preserving the
  * other metadata (pack id, emojis, sound hash) when present.
  */
-export function renameExif(buffer, { packName, publisher, emojis } = {}) {
+export function renameExif(buffer, { packName, publisher, emojis, soundSha256 } = {}) {
   const meta = parseExif(buffer) ?? {};
   const next = { ...meta };
 
@@ -213,6 +213,10 @@ export function renameExif(buffer, { packName, publisher, emojis } = {}) {
   }
 
   if (!next['sticker-pack-id']) next['sticker-pack-id'] = randomUUID();
+
+  if (typeof soundSha256 === 'string' && soundSha256 !== '') {
+    next['sound-sha256'] = soundSha256;
+  }
 
   if (
     Array.isArray(emojis) &&

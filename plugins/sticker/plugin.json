@@ -1,10 +1,10 @@
 {
   "id": "sticker",
   "name": "Figurinhas",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "apiVersion": 1,
   "entry": "index.js",
-  "description": "Converte fotos e vídeos em figurinhas 512×512 e renomeia autor/pacote.",
+  "description": "Converte fotos e vídeos em figurinhas 512×512, renomeia autor/pacote e preserva o áudio.",
   "source": "https://github.com/hiudyy/yui-plugins#path=plugins/sticker&ref=main",
   "capabilities": [
     "messages.read",

@@ -872,30 +872,62 @@ test('take usa o padrão do config quando o remetente não salvou nada', async (
   assert.equal(sentStickers[0].buffer.toString(), 'Yui|Yui Stickers');
 });
 
-test('take recusa figurinha com áudio', async () => {
-  const { ctx, whatsapp, registered, sentStickers } = createCtx();
+test('take preserva o áudio da figurinha com som', async () => {
+  const { ctx, whatsapp, registered, rawSends, uploads } = createCtx();
   const replies = [];
+  const plugin = createStickerPlugin({
+    downloadMediaToFile: async ({ dest }) => {
+      if (dest.endsWith('audio.ogg')) {
+        await writeFile(dest, Buffer.from('audio-bytes'));
+      } else {
+        await writeFile(dest, Buffer.from('webp-bytes'));
+      }
+    },
+    applyStickerMeta: (buffer, { author, pack }) => ({
+      buffer: Buffer.from(`${author}|${pack}`),
+      isAnimated: true,
+    }),
+    firstFrameLength: () => 100,
+  });
 
-  await createStickerPlugin().setup(ctx);
+  await plugin.setup(ctx);
 
-  await registered[4].run(
-    createCommandCtx({
-      message: {
+  const event = {
+    message: {
+      audioStickerMessage: {
         message: {
-          audioStickerMessage: {
-            message: {
-              stickerMessage: { audioMessage: { mimetype: 'audio/ogg' } },
+          stickerMessage: {
+            mimetype: 'image/webp',
+            audioMessage: {
+              url: 'audio-url-in',
+              directPath: '/audio',
+              mediaKey: new Uint8Array(32),
+              seconds: 3,
             },
           },
         },
       },
+    },
+  };
+
+  await registered[4].run(
+    createCommandCtx({
+      message: event,
       whatsapp,
       reply: async (text) => replies.push(text),
     }),
   );
 
-  assert.equal(sentStickers.length, 0);
-  assert.match(replies[0], /áudio/);
+  assert.equal(replies.length, 0);
+  assert.equal(uploads.length, 2);
+  assert.equal(uploads[0].buffer.toString(), 'Yui|Yui Stickers');
+  assert.equal(uploads[1].buffer.toString(), 'audio-bytes');
+  assert.equal(rawSends.length, 1);
+  assert.equal(rawSends[0].options.quote, event);
+
+  const sticker = rawSends[0].message.audioStickerMessage.message.stickerMessage;
+  assert.equal(sticker.audioMessage.seconds, 3);
+  assert.equal(sticker.audioMessage.mimetype, 'audio/ogg; codecs=opus');
 });
 
 test('rgtake com argumentos salva o take do remetente', async () => {

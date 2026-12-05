@@ -172,10 +172,15 @@ function stickerFromInner(inner) {
   if (!inner) return null;
 
   if (inner.stickerMessage) {
+    // Sound stickers carry the audio either inside the sticker node or as a
+    // sibling of it, depending on the client that produced the message.
+    const audio = inner.stickerMessage.audioMessage ?? inner.audioMessage ?? null;
+
     return {
       node: inner.stickerMessage,
       source: inner,
-      sound: Boolean(inner.stickerMessage.audioMessage),
+      audio,
+      sound: Boolean(audio),
     };
   }
 
@@ -185,7 +190,7 @@ function stickerFromInner(inner) {
     document &&
     (document.mimetype === 'image/webp' || /\.webp$/i.test(document.fileName || ''))
   ) {
-    return { node: document, source: inner, sound: false };
+    return { node: document, source: inner, audio: null, sound: false };
   }
 
   return null;
@@ -781,7 +786,7 @@ export async function sendSoundSticker({ whatsapp, chatJid, message, config, res
 }
 
 /** Applies a new pack name/author to a sticker WebP. */
-export function applyStickerMeta(buffer, { author, pack, config }) {
+export function applyStickerMeta(buffer, { author, pack, config, soundSha256 }) {
   if (!isWebp(buffer)) {
     throw new UnsupportedMediaError('Isso não é uma figurinha WebP.');
   }
@@ -791,6 +796,7 @@ export function applyStickerMeta(buffer, { author, pack, config }) {
     packName: pack,
     publisher: author,
     emojis: parseEmojis(config.emojis),
+    soundSha256,
   });
 
   // Renaming only swaps the EXIF; the media bytes stay untouched. We skip the
@@ -803,6 +809,49 @@ export function applyStickerMeta(buffer, { author, pack, config }) {
 export function createMetaHandler({ config, deps = {} }) {
   const download = deps.downloadMediaToFile ?? downloadMediaToFile;
   const apply = deps.applyStickerMeta ?? applyStickerMeta;
+  const sendSound = deps.sendSoundSticker ?? sendSoundSticker;
+  const frameLength = deps.firstFrameLength ?? firstFrameLength;
+
+  async function handleSound(commandCtx, sticker, { author, pack }, workDir) {
+    const stickerPath = join(workDir, 'input.webp');
+    const audioPath = join(workDir, 'audio.ogg');
+
+    await download({
+      whatsapp: commandCtx.whatsapp,
+      source: sticker.source,
+      dest: stickerPath,
+      maxBytes: config.maxMediaBytes,
+    });
+
+    await download({
+      whatsapp: commandCtx.whatsapp,
+      source: { audioMessage: sticker.audio },
+      dest: audioPath,
+      maxBytes: config.maxMediaBytes,
+    });
+
+    const audioBuffer = await readFile(audioPath);
+    const soundSha256 = createHash('sha256').update(audioBuffer).digest('base64');
+    const result = apply(await readFile(stickerPath), {
+      author,
+      pack,
+      config,
+      soundSha256,
+    });
+
+    await sendSound({
+      whatsapp: commandCtx.whatsapp,
+      chatJid: commandCtx.chat.jid,
+      message: commandCtx.message,
+      config,
+      result: {
+        webpBuffer: result.buffer,
+        audioBuffer,
+        audioSeconds: Number(sticker.audio?.seconds) || 0,
+        firstFrameLength: frameLength(result.buffer) ?? undefined,
+      },
+    });
+  }
 
   return async function handle(commandCtx, { author, pack }) {
     const sticker = extractSticker(commandCtx.message);
@@ -812,14 +861,19 @@ export function createMetaHandler({ config, deps = {} }) {
       return;
     }
 
-    if (sticker.sound) {
-      await commandCtx.reply('⚠️ Figurinha com áudio ainda não é suportada nesses comandos.');
+    if (sticker.sound && !sticker.audio) {
+      await commandCtx.reply('⚠️ Não consegui ler o áudio dessa figurinha.');
       return;
     }
 
     const workDir = await mkdtemp(join(tmpdir(), 'yui-sticker-'));
 
     try {
+      if (sticker.sound) {
+        await handleSound(commandCtx, sticker, { author, pack }, workDir);
+        return;
+      }
+
       const inputPath = join(workDir, 'input.webp');
 
       await download({
@@ -853,7 +907,6 @@ export function createTakeSaveHandler({ config, deps = {} }) {
     const sticker = extractSticker(commandCtx.message);
 
     if (!sticker) return { ok: false, reason: 'no-sticker' };
-    if (sticker.sound) return { ok: false, reason: 'sound' };
 
     const workDir = await mkdtemp(join(tmpdir(), 'yui-sticker-'));
 
