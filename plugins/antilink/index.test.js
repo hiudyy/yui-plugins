@@ -170,6 +170,7 @@ test('registra os três comandos no menu adm com permissão de admin', async () 
     assert.equal(command.scope, 'group');
     assert.equal(command.permission, 'group_admin');
     assert.equal(command.menu, 'adm');
+    assert.equal(command.section, 'Ativações');
     assert.ok(command.description);
     assert.ok(command.tutorial);
   }

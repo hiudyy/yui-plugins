@@ -1,0 +1,40 @@
+{
+  "id": "bemvindo",
+  "name": "Boas-vindas",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.js",
+  "description": "Boas-vindas configuráveis por grupo, com texto, placeholders e mídia opcional (imagem ou vídeo como GIF).",
+  "source": "https://github.com/hiudyy/yui-plugins#path=plugins/bemvindo&ref=main",
+  "capabilities": [
+    "messages.read",
+    "messages.send",
+    "groups.read",
+    "db",
+    "config"
+  ],
+  "minHostVersion": "1.1.0",
+  "timeoutMs": 30000,
+  "defaultConfig": {
+    "cooldownMs": 2000,
+    "maxMediaBytes": 16777216,
+    "maxTextLength": 4096
+  },
+  "configSchema": {
+    "cooldownMs": {
+      "type": "number",
+      "default": 2000,
+      "description": "Tempo de espera entre usos dos comandos, em milissegundos."
+    },
+    "maxMediaBytes": {
+      "type": "number",
+      "default": 16777216,
+      "description": "Tamanho máximo da mídia de boas-vindas, em bytes."
+    },
+    "maxTextLength": {
+      "type": "number",
+      "default": 4096,
+      "description": "Tamanho máximo do texto de boas-vindas."
+    }
+  }
+}

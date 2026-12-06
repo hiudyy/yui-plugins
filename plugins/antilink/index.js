@@ -47,6 +47,7 @@ const COMMANDS = Object.freeze([
     aliases: Object.freeze(['antilinkall', 'antilinkgeral']),
     field: 'all',
     menu: 'adm',
+    section: 'Ativações',
     description: 'Liga ou desliga a remoção de qualquer link.',
     tutorial:
       'Sem argumento, cada uso alterna o antilink geral. Use remover, apagar ou ambos para escolher a ação deste grupo, e status para ver a configuração.',
@@ -58,6 +59,7 @@ const COMMANDS = Object.freeze([
     aliases: Object.freeze(['antilinkgrupo', 'antilinkgroup']),
     field: 'group',
     menu: 'adm',
+    section: 'Ativações',
     description: 'Liga ou desliga a remoção de links de grupo.',
     tutorial:
       'Cada uso alterna. Quando ligado, remove quem enviar link de convite de grupo (chat.whatsapp.com).',
@@ -69,6 +71,7 @@ const COMMANDS = Object.freeze([
     aliases: Object.freeze(['antilinkcanal', 'antilinkchannel']),
     field: 'channel',
     menu: 'adm',
+    section: 'Ativações',
     description: 'Liga ou desliga a remoção de links de canal.',
     tutorial:
       'Cada uso alterna. Quando ligado, remove quem enviar link de canal (whatsapp.com/channel).',
@@ -183,6 +186,7 @@ export function createAntilinkPlugin() {
           usage: command.usage,
           examples: command.examples,
           menu: command.menu,
+          section: command.section,
           scope: 'group',
           permission: 'group_admin',
           cooldownMs: config.cooldownMs,
