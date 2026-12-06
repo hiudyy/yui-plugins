@@ -15,10 +15,14 @@ import {
 // holds just the message metadata (no media bytes) for a small recent window.
 const SOUND_STICKER_CACHE_SIZE = 100;
 
+const CREATE_SECTION = '🎨 Criar';
+const MANAGE_SECTION = '⚙️ Gerenciar';
+
 const CONVERT_COMMANDS = Object.freeze([
   Object.freeze({
     name: 'sticker',
     aliases: Object.freeze(['s', 'f']),
+    section: CREATE_SECTION,
     mode: 'stretch',
     description: 'Transforma foto ou vídeo em figurinha 512×512.',
     tutorial:
@@ -29,6 +33,7 @@ const CONVERT_COMMANDS = Object.freeze([
   Object.freeze({
     name: 'sticker2',
     aliases: Object.freeze(['s2', 'f2']),
+    section: CREATE_SECTION,
     mode: 'contain',
     description: 'Transforma foto ou vídeo em figurinha 512×512 sem cortar.',
     tutorial:
@@ -39,6 +44,7 @@ const CONVERT_COMMANDS = Object.freeze([
   Object.freeze({
     name: 'sticker3',
     aliases: Object.freeze(['s3', 'f3', 'sa', 'saudio']),
+    section: CREATE_SECTION,
     mode: 'sound',
     description: 'Transforma vídeo em figurinha 512×512 com áudio.',
     tutorial:
@@ -52,6 +58,7 @@ const META_COMMANDS = Object.freeze([
   Object.freeze({
     name: 'rename',
     aliases: Object.freeze(['renomear']),
+    section: MANAGE_SECTION,
     description: 'Troca o autor e o pacote da figurinha.',
     tutorial:
       'Responda a uma figurinha com {prefix}rename <autor>/<pacote> ou {prefix}rename <autor> <pacote>.',
@@ -61,6 +68,7 @@ const META_COMMANDS = Object.freeze([
   Object.freeze({
     name: 'take',
     aliases: Object.freeze([]),
+    section: MANAGE_SECTION,
     description: 'Aplica o seu autor e pacote salvos na figurinha.',
     tutorial:
       'Responda a uma figurinha com {prefix}take para usar o autor e o pacote que você salvou com {prefix}rgtake.',
@@ -70,6 +78,7 @@ const META_COMMANDS = Object.freeze([
   Object.freeze({
     name: 'rgtake',
     aliases: Object.freeze([]),
+    section: MANAGE_SECTION,
     description: 'Salva o seu autor e pacote para o take.',
     tutorial:
       'Use {prefix}rgtake <autor>/<pacote> ou responda a uma figurinha com {prefix}rgtake para salvar os seus dados de take.',
@@ -85,6 +94,7 @@ const EXPORT_COMMANDS = Object.freeze([
   Object.freeze({
     name: 'toimg',
     aliases: Object.freeze(['toimage', 'figimg']),
+    section: MANAGE_SECTION,
     target: 'img',
     description: 'Transforma a figurinha em imagem (primeiro frame se animada).',
     tutorial:
@@ -95,6 +105,7 @@ const EXPORT_COMMANDS = Object.freeze([
   Object.freeze({
     name: 'tomp4',
     aliases: Object.freeze(['tovideo', 'figvideo']),
+    section: MANAGE_SECTION,
     target: 'mp4',
     description: 'Transforma a figurinha animada em vídeo (com áudio se tiver).',
     tutorial:
@@ -108,6 +119,7 @@ const TEXT_COMMANDS = Object.freeze([
   Object.freeze({
     name: 'ttp',
     aliases: Object.freeze([]),
+    section: CREATE_SECTION,
     animated: false,
     description: 'Cria uma figurinha com o texto que você escrever.',
     tutorial:
@@ -118,6 +130,7 @@ const TEXT_COMMANDS = Object.freeze([
   Object.freeze({
     name: 'attp',
     aliases: Object.freeze([]),
+    section: CREATE_SECTION,
     animated: true,
     description: 'Cria uma figurinha animada com o texto que você escrever.',
     tutorial:
@@ -131,6 +144,7 @@ const BRAT_COMMANDS = Object.freeze([
   Object.freeze({
     name: 'brat',
     aliases: Object.freeze(['bratgen']),
+    section: CREATE_SECTION,
     description: 'Cria uma figurinha no estilo brat com o texto digitado.',
     tutorial:
       'Use {prefix}brat <texto> para o fundo branco (padrão) ou {prefix}brat green <texto> para o estilo verde clássico.',
@@ -246,6 +260,7 @@ export function createStickerPlugin(deps = {}) {
           usage: command.usage,
           examples: command.examples,
           menu: 'fig',
+          section: command.section,
           scope: 'both',
           permission: 'everyone',
           cooldownMs: config.cooldownMs,
@@ -271,6 +286,7 @@ export function createStickerPlugin(deps = {}) {
           usage: command.usage,
           examples: command.examples,
           menu: 'fig',
+          section: command.section,
           scope: 'both',
           permission: command.permission ?? 'everyone',
           cooldownMs: config.cooldownMs,
@@ -352,6 +368,7 @@ export function createStickerPlugin(deps = {}) {
           usage: command.usage,
           examples: command.examples,
           menu: 'fig',
+          section: command.section,
           scope: 'both',
           permission: 'everyone',
           cooldownMs: config.cooldownMs,
@@ -377,6 +394,7 @@ export function createStickerPlugin(deps = {}) {
           usage: command.usage,
           examples: command.examples,
           menu: 'fig',
+          section: command.section,
           scope: 'both',
           permission: 'everyone',
           cooldownMs: config.cooldownMs,
@@ -405,6 +423,7 @@ export function createStickerPlugin(deps = {}) {
           usage: command.usage,
           examples: command.examples,
           menu: 'fig',
+          section: command.section,
           scope: 'both',
           permission: 'everyone',
           cooldownMs: config.cooldownMs,
