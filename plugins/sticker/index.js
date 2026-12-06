@@ -15,8 +15,8 @@ import {
 // holds just the message metadata (no media bytes) for a small recent window.
 const SOUND_STICKER_CACHE_SIZE = 100;
 
-const CREATE_SECTION = '🎨 Criar';
-const MANAGE_SECTION = '⚙️ Gerenciar';
+const CREATE_SECTION = 'Criar';
+const MANAGE_SECTION = 'Gerenciar';
 
 const CONVERT_COMMANDS = Object.freeze([
   Object.freeze({

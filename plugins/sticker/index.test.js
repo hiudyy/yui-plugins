@@ -426,12 +426,12 @@ test('plugin registra os comandos de conversão, rename e take', async () => {
   assert.deepEqual(registered[2].aliases, ['s3', 'f3', 'sa', 'saudio']);
   assert.deepEqual(registered[3].aliases, ['renomear']);
   assert.equal(registered[3].menu, 'fig');
-  assert.equal(registered[0].section, '🎨 Criar');
-  assert.equal(registered[2].section, '🎨 Criar');
-  assert.equal(registered[3].section, '⚙️ Gerenciar');
-  assert.equal(registered[7].section, '⚙️ Gerenciar');
-  assert.equal(registered[8].section, '🎨 Criar');
-  assert.equal(registered[10].section, '🎨 Criar');
+  assert.equal(registered[0].section, 'Criar');
+  assert.equal(registered[2].section, 'Criar');
+  assert.equal(registered[3].section, 'Gerenciar');
+  assert.equal(registered[7].section, 'Gerenciar');
+  assert.equal(registered[8].section, 'Criar');
+  assert.equal(registered[10].section, 'Criar');
   assert.equal(registered[3].cooldownMs, 1000);
   assert.equal(registered[3].scope, 'both');
   assert.equal(registered[3].permission, 'everyone');

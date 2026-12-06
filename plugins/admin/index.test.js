@@ -193,10 +193,10 @@ test('registra os oito comandos de administração', async () => {
 
   assert.deepEqual(findCommand(commands, 'ban').aliases, ['banir']);
   assert.equal(findCommand(commands, 'gp').menu, 'adm');
-  assert.equal(findCommand(commands, 'ban').section, '👥 Membros');
-  assert.equal(findCommand(commands, 'rebaixar').section, '👥 Membros');
-  assert.equal(findCommand(commands, 'gp').section, '⚙️ Grupo');
-  assert.equal(findCommand(commands, 'fotogp').section, '⚙️ Grupo');
+  assert.equal(findCommand(commands, 'ban').section, 'Membros');
+  assert.equal(findCommand(commands, 'rebaixar').section, 'Membros');
+  assert.equal(findCommand(commands, 'gp').section, 'Grupo');
+  assert.equal(findCommand(commands, 'fotogp').section, 'Grupo');
 });
 
 test('parseGroupState entende a/f e variações', () => {

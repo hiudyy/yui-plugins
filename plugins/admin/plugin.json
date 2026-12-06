@@ -1,7 +1,7 @@
 {
   "id": "admin",
   "name": "Administração",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "apiVersion": 1,
   "entry": "index.js",
   "description": "Ferramentas de administração de grupos: banir, promover, rebaixar, abrir/fechar, link, nome, descrição e foto.",
