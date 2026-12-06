@@ -46,8 +46,6 @@ const COMMANDS = Object.freeze([
     name: 'antilink',
     aliases: Object.freeze(['antilinkall', 'antilinkgeral']),
     field: 'all',
-    menu: 'adm',
-    section: 'Ativações',
     description: 'Liga ou desliga a remoção de qualquer link.',
     tutorial:
       'Sem argumento, cada uso alterna o antilink geral. Use remover, apagar ou ambos para escolher a ação deste grupo, e status para ver a configuração.',
@@ -58,8 +56,6 @@ const COMMANDS = Object.freeze([
     name: 'antilinkgp',
     aliases: Object.freeze(['antilinkgrupo', 'antilinkgroup']),
     field: 'group',
-    menu: 'adm',
-    section: 'Ativações',
     description: 'Liga ou desliga a remoção de links de grupo.',
     tutorial:
       'Cada uso alterna. Quando ligado, remove quem enviar link de convite de grupo (chat.whatsapp.com).',
@@ -70,8 +66,6 @@ const COMMANDS = Object.freeze([
     name: 'antilinkch',
     aliases: Object.freeze(['antilinkcanal', 'antilinkchannel']),
     field: 'channel',
-    menu: 'adm',
-    section: 'Ativações',
     description: 'Liga ou desliga a remoção de links de canal.',
     tutorial:
       'Cada uso alterna. Quando ligado, remove quem enviar link de canal (whatsapp.com/channel).',
@@ -162,39 +156,36 @@ function createRunHandler({ ctx, store, command, prefix }) {
   };
 }
 
-export function createAntilinkPlugin() {
-  return {
-    async setup(ctx) {
-      const config = readConfig(ctx);
-      const store = createAntilinkStore({ db: ctx.db });
-      const prefix = () => ctx.bot?.settings?.()?.commandPrefix ?? '!';
-      const handler = createMessageHandler({
-        store,
-        whatsapp: ctx.whatsapp,
-        logger: ctx.logger,
-        getSettings: () => ctx.bot?.settings?.() ?? {},
-      });
+/** Registers the antilink commands and listener inside the admin plugin. */
+export function createAntilinkFeature(ctx) {
+  const config = readConfig(ctx);
+  const store = createAntilinkStore({ db: ctx.db });
+  const prefix = () => ctx.bot?.settings?.()?.commandPrefix ?? '!';
+  const handler = createMessageHandler({
+    store,
+    whatsapp: ctx.whatsapp,
+    logger: ctx.logger,
+    getSettings: () => ctx.bot?.settings?.() ?? {},
+  });
 
-      ctx.events.on('message.received', handler);
+  ctx.events.on('message.received', handler);
 
-      for (const command of COMMANDS) {
-        ctx.commands.register({
-          name: command.name,
-          aliases: command.aliases,
-          description: command.description,
-          tutorial: command.tutorial,
-          usage: command.usage,
-          examples: command.examples,
-          menu: command.menu,
-          section: command.section,
-          scope: 'group',
-          permission: 'group_admin',
-          cooldownMs: config.cooldownMs,
-          run: createRunHandler({ ctx, store, command, prefix }),
-        });
-      }
-    },
-  };
+  for (const command of COMMANDS) {
+    ctx.commands.register({
+      name: command.name,
+      aliases: command.aliases,
+      description: command.description,
+      tutorial: command.tutorial,
+      usage: command.usage,
+      examples: command.examples,
+      menu: 'adm',
+      section: 'Ativações',
+      scope: 'group',
+      permission: 'group_admin',
+      cooldownMs: config.cooldownMs,
+      run: createRunHandler({ ctx, store, command, prefix }),
+    });
+  }
+
+  return Object.freeze({ store });
 }
-
-export default createAntilinkPlugin();

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createBemvindoPlugin } from './index.js';
-import { buildWelcomeValues, mentionJids, renderWelcome } from './welcome.js';
+import { createBemvindoFeature } from './bemvindo/index.js';
+import { buildWelcomeValues, mentionJids, renderWelcome } from './bemvindo/welcome.js';
 
 const GROUP = '120363000000000000@g.us';
 const OTHER_GROUP = '120363000000000099@g.us';
@@ -128,7 +128,7 @@ async function setup(overrides = {}) {
     configValues: overrides.configValues,
   });
 
-  await createBemvindoPlugin({ mediaStore }).setup(ctx);
+  createBemvindoFeature(ctx, { mediaStore });
 
   return { whatsapp, calls, db, mediaStore, commands, listeners };
 }
@@ -193,7 +193,7 @@ test('registra os comandos na seção Ativações do menu adm', async () => {
 
 test('bemvindo alterna o estado do grupo', async () => {
   const { commands, db, whatsapp } = await setup();
-  const { createWelcomeStore } = await import('./state.js');
+  const { createWelcomeStore } = await import('./bemvindo/state.js');
   const store = createWelcomeStore({ db });
 
   const on = await runCommand(commands, 'bemvindo', { whatsapp });
@@ -222,7 +222,7 @@ test('legendabv sem argumento mostra placeholders e status', async () => {
 
 test('legendabv salva, mostra e reseta o texto', async () => {
   const { commands, db, whatsapp } = await setup();
-  const { createWelcomeStore } = await import('./state.js');
+  const { createWelcomeStore } = await import('./bemvindo/state.js');
   const store = createWelcomeStore({ db });
 
   const replies = await runCommand(commands, 'legendabv', {
@@ -240,7 +240,7 @@ test('legendabv salva, mostra e reseta o texto', async () => {
 
 test('legendabv recusa texto acima do limite', async () => {
   const { commands, db, whatsapp } = await setup({ configValues: { maxTextLength: 10 } });
-  const { createWelcomeStore } = await import('./state.js');
+  const { createWelcomeStore } = await import('./bemvindo/state.js');
   const store = createWelcomeStore({ db });
 
   const replies = await runCommand(commands, 'legendabv', {

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { normalizeJid } from './enforce.js';
-import { createAntilinkPlugin } from './index.js';
-import { detectLink, hasAnyLink, isChannelLink, isGroupLink } from './links.js';
-import { createAntilinkStore } from './store.js';
+import { normalizeJid } from './antilink/enforce.js';
+import { createAntilinkFeature } from './antilink/index.js';
+import { detectLink, hasAnyLink, isChannelLink, isGroupLink } from './antilink/links.js';
+import { createAntilinkStore } from './antilink/store.js';
 
 const GROUP = '120363000000000000@g.us';
 const OTHER_GROUP = '120363000000000099@g.us';
@@ -117,7 +117,7 @@ async function setup(overrides = {}) {
     settings: overrides.settings,
   });
 
-  await createAntilinkPlugin().setup(ctx);
+  createAntilinkFeature(ctx);
 
   return { whatsapp, calls, db, commands, listeners };
 }

@@ -1,25 +1,29 @@
 {
   "id": "admin",
   "name": "Administração",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "apiVersion": 1,
   "entry": "index.js",
-  "description": "Ferramentas de administração de grupos: banir, promover, rebaixar, abrir/fechar, link, nome, descrição e foto.",
+  "description": "Administração de grupos: membros, configurações, antilink e boas-vindas com texto e mídia.",
   "source": "https://github.com/hiudyy/yui-plugins#path=plugins/admin&ref=main",
   "capabilities": [
     "messages.read",
     "messages.send",
     "groups.read",
     "groups.manage",
-    "whatsapp.raw"
+    "whatsapp.raw",
+    "db",
+    "config"
   ],
   "minHostVersion": "1.0.1",
-  "timeoutMs": 10000,
+  "timeoutMs": 30000,
   "defaultConfig": {
     "cooldownMs": 2000,
     "maxNameLength": 100,
     "maxDescriptionLength": 512,
-    "magickPath": "magick"
+    "magickPath": "magick",
+    "maxMediaBytes": 16777216,
+    "maxTextLength": 4096
   },
   "configSchema": {
     "cooldownMs": {
@@ -41,6 +45,16 @@
       "type": "string",
       "default": "magick",
       "description": "Caminho ou nome do executável ImageMagick usado para preparar a foto do grupo."
+    },
+    "maxMediaBytes": {
+      "type": "number",
+      "default": 16777216,
+      "description": "Tamanho máximo da mídia de boas-vindas, em bytes."
+    },
+    "maxTextLength": {
+      "type": "number",
+      "default": 4096,
+      "description": "Tamanho máximo do texto de boas-vindas."
     }
   }
 }

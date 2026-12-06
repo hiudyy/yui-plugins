@@ -240,44 +240,40 @@ function createRunHandler({ ctx, store, mediaStore, command, config, prefix }) {
   };
 }
 
-/** Plugin factory; `mediaStore` is injectable for tests. */
-export function createBemvindoPlugin(deps = {}) {
-  return {
-    async setup(ctx) {
-      const config = readConfig(ctx);
-      const store = createWelcomeStore({ db: ctx.db });
-      const mediaStore = deps.mediaStore ?? createMediaStore({ db: ctx.db });
-      const prefix = () => ctx.bot?.settings?.()?.commandPrefix ?? '!';
+/** Registers the welcome commands and listener inside the admin plugin. */
+export function createBemvindoFeature(ctx, deps = {}) {
+  const config = readConfig(ctx);
+  const store = createWelcomeStore({ db: ctx.db });
+  const mediaStore = deps.mediaStore ?? createMediaStore({ db: ctx.db });
+  const prefix = () => ctx.bot?.settings?.()?.commandPrefix ?? '!';
 
-      ctx.events.on(
-        'group.participants.add',
-        createWelcomeHandler({
-          store,
-          mediaStore,
-          whatsapp: ctx.whatsapp,
-          bot: ctx.bot,
-          logger: ctx.logger,
-        }),
-      );
+  ctx.events.on(
+    'group.participants.add',
+    createWelcomeHandler({
+      store,
+      mediaStore,
+      whatsapp: ctx.whatsapp,
+      bot: ctx.bot,
+      logger: ctx.logger,
+    }),
+  );
 
-      for (const command of COMMANDS) {
-        ctx.commands.register({
-          name: command.name,
-          aliases: command.aliases,
-          description: command.description,
-          tutorial: command.tutorial,
-          usage: command.usage,
-          examples: command.examples,
-          menu: 'adm',
-          section: 'Ativações',
-          scope: 'group',
-          permission: 'group_admin',
-          cooldownMs: config.cooldownMs,
-          run: createRunHandler({ ctx, store, mediaStore, command, config, prefix }),
-        });
-      }
-    },
-  };
+  for (const command of COMMANDS) {
+    ctx.commands.register({
+      name: command.name,
+      aliases: command.aliases,
+      description: command.description,
+      tutorial: command.tutorial,
+      usage: command.usage,
+      examples: command.examples,
+      menu: 'adm',
+      section: 'Ativações',
+      scope: 'group',
+      permission: 'group_admin',
+      cooldownMs: config.cooldownMs,
+      run: createRunHandler({ ctx, store, mediaStore, command, config, prefix }),
+    });
+  }
+
+  return Object.freeze({ store, mediaStore });
 }
-
-export default createBemvindoPlugin();

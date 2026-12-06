@@ -84,7 +84,44 @@ function createWhatsapp(overrides = {}) {
   };
 }
 
-function createPluginCtx({ whatsapp, settings = { commandPrefix: '!' } }) {
+function createFakeDb() {
+  const values = new Map();
+
+  return {
+    kv: {
+      get: (key, fallback) => (values.has(key) ? values.get(key) : fallback),
+      set: (key, value) => {
+        values.set(key, value);
+        return value;
+      },
+      delete: (key) => values.delete(key),
+    },
+    values,
+  };
+}
+
+function createMemoryMediaStore() {
+  const entries = new Map();
+
+  return {
+    get: (group) => entries.get(group) ?? null,
+    info: (group) => {
+      const media = entries.get(group);
+
+      return media
+        ? { type: media.type, mimetype: media.mimetype, size: media.data.length, updatedAt: 0 }
+        : null;
+    },
+    set: (group, media) => {
+      entries.set(group, { ...media });
+      return media;
+    },
+    remove: (group) => entries.delete(group),
+    entries,
+  };
+}
+
+function createPluginCtx({ whatsapp, db = createFakeDb(), settings = { commandPrefix: '!' } }) {
   const commands = [];
   const listeners = new Map();
 
@@ -94,7 +131,7 @@ function createPluginCtx({ whatsapp, settings = { commandPrefix: '!' } }) {
     dir: '',
     logger: { debug() {}, info() {}, warn() {}, error() {} },
     config: { get: () => undefined },
-    db: {},
+    db,
     commands: { register: (definition) => commands.push(definition) },
     events: {
       on: (type, handler) => {
@@ -158,8 +195,11 @@ function findCommand(commands, name) {
 
 async function setup(overrides = {}) {
   const { whatsapp, calls } = createWhatsapp(overrides.whatsapp);
+  const db = overrides.db ?? createFakeDb();
+  const mediaStore = overrides.mediaStore ?? createMemoryMediaStore();
   const { ctx, commands, listeners } = createPluginCtx({
     whatsapp,
+    db,
     settings: overrides.settings,
   });
   const normalized = [];
@@ -171,17 +211,32 @@ async function setup(overrides = {}) {
       return Buffer.from(`normalized:${bytes.length}`);
     });
 
-  await createAdminPlugin({ normalizePhoto }).setup(ctx);
+  await createAdminPlugin({ normalizePhoto, mediaStore }).setup(ctx);
 
-  return { whatsapp, calls, commands, listeners, normalized };
+  return { whatsapp, calls, commands, listeners, normalized, db, mediaStore };
 }
 
-test('registra os oito comandos de administração', async () => {
+test('registra os quatorze comandos de administração', async () => {
   const { commands } = await setup();
 
   assert.deepEqual(
     commands.map((entry) => entry.name),
-    ['ban', 'promover', 'rebaixar', 'gp', 'linkgp', 'nomegp', 'descgp', 'fotogp'],
+    [
+      'ban',
+      'promover',
+      'rebaixar',
+      'gp',
+      'linkgp',
+      'nomegp',
+      'descgp',
+      'fotogp',
+      'antilink',
+      'antilinkgp',
+      'antilinkch',
+      'bemvindo',
+      'legendabv',
+      'midiabv',
+    ],
   );
 
   for (const command of commands) {
@@ -197,6 +252,9 @@ test('registra os oito comandos de administração', async () => {
   assert.equal(findCommand(commands, 'rebaixar').section, 'Membros');
   assert.equal(findCommand(commands, 'gp').section, 'Grupo');
   assert.equal(findCommand(commands, 'fotogp').section, 'Grupo');
+  assert.equal(findCommand(commands, 'antilink').section, 'Ativações');
+  assert.equal(findCommand(commands, 'bemvindo').section, 'Ativações');
+  assert.deepEqual(findCommand(commands, 'bemvindo').aliases, ['bv']);
 });
 
 test('parseGroupState entende a/f e variações', () => {

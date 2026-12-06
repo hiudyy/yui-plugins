@@ -1,5 +1,7 @@
 import { createAdminHandlers } from './moderation.js';
 import { createPhotoNormalizer } from './photo.js';
+import { createAntilinkFeature } from './antilink/index.js';
+import { createBemvindoFeature } from './bemvindo/index.js';
 
 const DEFAULT_CONFIG = Object.freeze({
   cooldownMs: 2000,
@@ -119,8 +121,8 @@ function readConfig(ctx) {
   });
 }
 
-/** Plugin factory; `normalizePhoto` is injectable for tests. */
-export function createAdminPlugin({ normalizePhoto } = {}) {
+/** Plugin factory; `normalizePhoto` and `mediaStore` are injectable for tests. */
+export function createAdminPlugin({ normalizePhoto, mediaStore } = {}) {
   return {
     async setup(ctx) {
       const config = readConfig(ctx);
@@ -150,6 +152,9 @@ export function createAdminPlugin({ normalizePhoto } = {}) {
           },
         });
       }
+
+      createAntilinkFeature(ctx);
+      createBemvindoFeature(ctx, { mediaStore });
     },
   };
 }
