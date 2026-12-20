@@ -18,6 +18,7 @@ import {
   parseBratArgs,
   parseEmojis,
   parseRenameArgs,
+  withFallbackFont,
   stickerTextPointsize,
   videoPresets,
   wrapStickerText,
@@ -1661,4 +1662,15 @@ test('resolve ffmpeg, ffprobe e magick pelo host', async () => {
     ['ffmpeg', 'ffprobe', 'magick'],
   );
   assert.deepEqual(calls[0][1], { configured: 'ffmpeg', download: true });
+});
+
+test('withFallbackFont troca todas as fontes ou devolve null', () => {
+  assert.deepEqual(withFallbackFont(['-font', 'X', 'label:a', '-font', 'Y']), [
+    '-font',
+    'DejaVu-Sans-Bold',
+    'label:a',
+    '-font',
+    'DejaVu-Sans-Bold',
+  ]);
+  assert.equal(withFallbackFont(['-resize', '10x10']), null);
 });

@@ -428,15 +428,46 @@ export async function ensureMagick({ magickPath }) {
   return promise;
 }
 
+const MAGICK_FALLBACK_FONT = 'DejaVu-Sans-Bold';
+
+/**
+ * Replaces every `-font <name>` with the fallback font.
+ * Returns null when there is nothing to replace.
+ */
+export function withFallbackFont(args) {
+  const next = [...args];
+  let changed = false;
+
+  for (let index = 0; index < next.length - 1; index += 1) {
+    if (next[index] === '-font') {
+      next[index + 1] = MAGICK_FALLBACK_FONT;
+      changed = true;
+    }
+  }
+
+  return changed ? next : null;
+}
+
 /**
  * ImageMagick decodes animated WebP (ffmpeg's webp decoder only reads the
  * first still frame). It is only needed for animated stickers.
  */
 export async function runMagick(magickPath, args, timeoutMs = 30_000) {
-  return execFileAsync(magickPath, args, {
-    timeout: timeoutMs,
-    maxBuffer: 16 * 1024 * 1024,
-  });
+  const options = { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 };
+
+  try {
+    return await execFileAsync(magickPath, args, options);
+  } catch (error) {
+    const detail = `${error?.stderr ?? ''}${error?.stdout ?? ''}${error?.message ?? ''}`;
+
+    if (!/unable to read font|RenderFreetype|RenderType/.test(detail)) throw error;
+
+    const fallback = withFallbackFont(args);
+
+    if (!fallback) throw error;
+
+    return execFileAsync(magickPath, fallback, options);
+  }
 }
 
 /**
