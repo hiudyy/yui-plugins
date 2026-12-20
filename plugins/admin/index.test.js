@@ -592,3 +592,20 @@ test('erro de permissão vira mensagem amigável', async () => {
 
   assert.match(replies[0], /preciso ser admin do grupo/);
 });
+
+test('consulta o resolvedor de binários para o ImageMagick', async () => {
+  const { whatsapp } = createWhatsapp();
+  const { ctx } = createPluginCtx({ whatsapp, db: createFakeDb() });
+  const calls = [];
+
+  ctx.binaries = {
+    resolve: async (name, options) => {
+      calls.push([name, options]);
+      return '/tmp/magick';
+    },
+  };
+
+  await createAdminPlugin({ mediaStore: createMemoryMediaStore() }).setup(ctx);
+
+  assert.deepEqual(calls, [['magick', { configured: 'magick', download: true }]]);
+});

@@ -121,12 +121,25 @@ function readConfig(ctx) {
   });
 }
 
+/** Uses the host resolver when available; falls back to the configured path. */
+async function resolveMagick(ctx, configured) {
+  if (typeof ctx.binaries?.resolve !== 'function') return configured;
+
+  try {
+    return await ctx.binaries.resolve('magick', { configured, download: true });
+  } catch (error) {
+    ctx.logger?.warn?.(`[admin] ImageMagick indisponível: ${error?.message ?? error}`);
+    return configured;
+  }
+}
+
 /** Plugin factory; `normalizePhoto` and `mediaStore` are injectable for tests. */
 export function createAdminPlugin({ normalizePhoto, mediaStore } = {}) {
   return {
     async setup(ctx) {
       const config = readConfig(ctx);
-      const photo = normalizePhoto ?? createPhotoNormalizer({ magickPath: config.magickPath });
+      const magickPath = normalizePhoto ? config.magickPath : await resolveMagick(ctx, config.magickPath);
+      const photo = normalizePhoto ?? createPhotoNormalizer({ magickPath });
       const handlers = createAdminHandlers({ config, bot: ctx.bot, normalizePhoto: photo });
 
       for (const command of COMMANDS) {

@@ -211,6 +211,18 @@ function writeTake(ctx, commandCtx, { author, pack }) {
   ctx.db.kv.set(`take:${senderKey(commandCtx)}`, { author, pack });
 }
 
+/** Uses the host resolver when available; falls back to the configured path. */
+async function resolveTool(ctx, name, configured) {
+  if (typeof ctx.binaries?.resolve !== 'function') return configured;
+
+  try {
+    return await ctx.binaries.resolve(name, { configured, download: true });
+  } catch (error) {
+    ctx.logger?.warn?.(`[sticker] ${name} indisponível: ${error?.message ?? error}`);
+    return configured;
+  }
+}
+
 /**
  * Builds the sticker plugin. `deps` is injectable so tests can replace the
  * ffmpeg pipeline and the WhatsApp download/upload calls.
@@ -218,7 +230,13 @@ function writeTake(ctx, commandCtx, { author, pack }) {
 export function createStickerPlugin(deps = {}) {
   return {
     async setup(ctx) {
-      const config = readConfig(ctx);
+      const rawConfig = readConfig(ctx);
+      const config = Object.freeze({
+        ...rawConfig,
+        ffmpegPath: await resolveTool(ctx, 'ffmpeg', rawConfig.ffmpegPath),
+        ffprobePath: await resolveTool(ctx, 'ffprobe', rawConfig.ffprobePath),
+        magickPath: await resolveTool(ctx, 'magick', rawConfig.magickPath),
+      });
       const handler = createStickerHandler({ config, deps });
 
       // WhatsApp drops audioMessage from quotedMessage, so a quoted sound

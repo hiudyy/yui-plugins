@@ -1642,3 +1642,23 @@ test('brat sem texto pede o texto', async () => {
   assert.equal(sentStickers.length, 0);
   assert.match(replies[0], /brat \[white\|green\]/);
 });
+
+test('resolve ffmpeg, ffprobe e magick pelo host', async () => {
+  const { ctx } = createCtx();
+  const calls = [];
+
+  ctx.binaries = {
+    resolve: async (name, options) => {
+      calls.push([name, options]);
+      return `/bin/${name}`;
+    },
+  };
+
+  await createStickerPlugin().setup(ctx);
+
+  assert.deepEqual(
+    calls.map(([name]) => name),
+    ['ffmpeg', 'ffprobe', 'magick'],
+  );
+  assert.deepEqual(calls[0][1], { configured: 'ffmpeg', download: true });
+});
